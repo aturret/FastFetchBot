@@ -1,6 +1,7 @@
 # TODO: https://rapidapi.com/Glavier/api/twitter135
 import asyncio
 import datetime
+import re
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 from typing import Dict, List, Optional, Any, Tuple
@@ -25,6 +26,8 @@ from .config import (
 from fastfetchbot_shared.services.scrapers.config import settings
 from fastfetchbot_shared.utils.logger import logger
 
+_STATUS_ID_RE = re.compile(r"/status(?:es)?/(\d+)")
+
 
 class Twitter(MetadataItem):
     def __init__(
@@ -47,7 +50,12 @@ class Twitter(MetadataItem):
         self.message_type = MessageType.SHORT
         self.timestamp = None
         # auxiliary fields
-        self.tid = urlparse(url).path.split("/")[-1]
+        # Extract the status id rather than the last path segment, so that
+        # links like /status/<id>/photo/1 or /status/<id>/video/1 work too.
+        match = _STATUS_ID_RE.search(urlparse(url).path)
+        if not match:
+            raise ScraperParseError(f"Cannot extract tweet id from URL: {url}")
+        self.tid = match.group(1)
         self.text_group = ""
         self.content_group = ""
         self.date = ""
