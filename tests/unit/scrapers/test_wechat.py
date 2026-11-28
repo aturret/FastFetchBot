@@ -342,3 +342,201 @@ class TestGetItem:
         assert "content" in result
         assert "text" in result
         assert "media_files" in result
+
+
+# ---------------------------------------------------------------------------
+# cgiDataNew page data: image posts, text-only posts, publish time
+# ---------------------------------------------------------------------------
+
+from lxml import etree as _etree
+
+from fastfetchbot_shared.exceptions import ScraperError
+from fastfetchbot_shared.services.scrapers.wechat import payload as wx_payload
+
+
+def _page(cgi: str, body: str = "") -> str:
+    return f"""<html><head>
+<script>var biz = "MzA"; var other = {{a: 1}};</script>
+<script>
+  window.cgiDataNew = {cgi};
+  try {{ window.__x = 1 }} catch (e) {{}}
+  (function () {{ var y = {{ z: 2 }}; }})();
+</script>
+</head><body>{body}</body></html>"""
+
+
+IMAGE_CGI = """{
+    item_show_type: '8' * 1,
+    title: '周末 <b>出游</b>',
+    nick_name: "旅行号 & Co",
+    create_time: '2023-11-15 06:13',
+    create_timestamp: '1700000000',
+    content_noencode: '第一段&lt;br/&gt;第二段 a &lt; b',
+    picture_page_info_list: [
+      {cdn_url: 'https://mmbiz.qpic.cn/a.jpg', width: 100, height: 200,
+       watermark_info: {cdn_url: 'https://mmbiz.qpic.cn/a_orig.jpg', width: 1000, height: 2000}},
+      {cdn_url: 'https://mmbiz.qpic.cn/b.jpg',},
+      {width: 1},
+    ],
+}"""
+
+TEXT_CGI = """{
+    item_show_type: '10' * 1,
+    nick_name: '短讯号',
+    ori_create_time: '1700000001000' * 1,
+    text_page_info: {content_noencode: '今天发布了一个很重要的消息，请大家注意查看并转告给身边的朋友们&lt;br/&gt;第二行'},
+}"""
+
+ARTICLE_BODY = """<div id="js_article"><h1 id="activity-name">长文标题</h1>
+<a id="js_name">长文号</a><div id="js_content"><section><p>正文</p></section></div></div>"""
+
+
+async def _scrape(page_html: str) -> "Wechat":
+    from fastfetchbot_shared.services.scrapers.wechat import Wechat
+
+    w = Wechat(url="https://mp.weixin.qq.com/s/abc")
+    with patch(
+        "fastfetchbot_shared.services.scrapers.wechat.get_selector",
+        new_callable=AsyncMock,
+        return_value=_etree.HTML(page_html),
+    ):
+        await w.get_wechat()
+    return w
+
+
+class TestLoadCgiData:
+    def test_parses_js_object_literal(self):
+        tree = _etree.HTML(_page(IMAGE_CGI))
+        data = wx_payload.load_cgi_data(tree.xpath("//script/text()"))
+        assert data["item_show_type"] == "8"
+        assert data["nick_name"] == "旅行号 & Co"
+        assert len(data["picture_page_info_list"]) == 3
+
+    def test_missing_payload_returns_none(self):
+        assert wx_payload.load_cgi_data(["var a = 1;"]) is None
+
+    def test_broken_payload_returns_none(self):
+        assert wx_payload.load_cgi_data(["window.cgiDataNew = {item_show_type: ;"]) is None
+
+    def test_cast_like_text_inside_strings_is_kept(self):
+        data = wx_payload.load_cgi_data(["""window.cgiDataNew = {
+            item_show_type: '10' * 1,
+            count: "3" * 1,
+            text_page_info: {content_noencode: '价格 "5" * 1 件，单价 \\'2\\' * 1'},
+            title: "say \\"x\\" * 1",
+        };"""])
+        assert data["item_show_type"] == "10"
+        assert data["count"] == "3"
+        assert data["text_page_info"]["content_noencode"] == '价格 "5" * 1 件，单价 \'2\' * 1'
+        assert data["title"] == 'say "x" * 1'
+
+    def test_casts_followed_by_decimals_are_not_casts(self):
+        data = wx_payload.load_cgi_data(["window.cgiDataNew = {a: '1' * 1.5};"])
+        assert data is None  # '1' * 1.5 is not the implicit-int idiom; json5 rejects it
+
+    def test_braces_and_semicolons_inside_strings(self):
+        data = wx_payload.load_cgi_data(["""window.cgiDataNew = {
+            item_show_type: '8' * 1,
+            content_noencode: 'css a{color:red}; b } ; {',
+            title: 't',
+        };
+        var after = {x: 1};"""])
+        assert data["content_noencode"] == "css a{color:red}; b } ; {"
+        assert data["title"] == "t"
+
+    def test_comments_with_quotes_and_braces(self):
+        data = wx_payload.load_cgi_data(["""window.cgiDataNew = {
+            // it's the post type {
+            item_show_type: '8' * 1,
+            /* don't } close */ title: 't',
+            url: 'https://mp.weixin.qq.com/s/x', // trailing comment with '
+        };
+        var after = {x: 1};"""])
+        assert data == {"item_show_type": "8", "title": "t", "url": "https://mp.weixin.qq.com/s/x"}
+
+    def test_unterminated_block_comment_returns_none(self):
+        assert wx_payload.load_cgi_data(["window.cgiDataNew = {a: 1, /* never closed }"]) is None
+
+    def test_unclosed_object_returns_none(self):
+        assert wx_payload.load_cgi_data(["window.cgiDataNew = {a: 'x', b: {c: 1}"]) is None
+
+    def test_to_plain_text(self):
+        assert wx_payload.to_plain_text("a&lt;br/&gt;b <i>c</i> &amp;amp;") == "a\nb c &"
+        assert wx_payload.to_plain_text(None) == ""
+
+    def test_collect_photos_prefers_original(self):
+        photos = wx_payload.collect_photos({"picture_page_info_list": [
+            {"cdn_url": "small", "width": 1, "height": 2, "watermark_info": {"cdn_url": "orig", "width": 10, "height": 20}},
+            {"cdn_url": "only", "width": "0"},
+            "junk",
+        ]})
+        assert photos == [
+            {"url": "orig", "width": 10, "height": 20},
+            {"url": "only", "width": None, "height": None},
+        ]
+
+
+class TestWechatPostTypes:
+    @pytest.mark.asyncio
+    async def test_image_post(self):
+        w = await _scrape(_page(IMAGE_CGI))
+        assert w.title == "周末 <b>出游</b>"
+        assert w.author == "旅行号 & Co"
+        assert w.timestamp == 1700000000
+        assert [(m.url, m.width, m.height) for m in w.media_files] == [
+            ("https://mmbiz.qpic.cn/a_orig.jpg", 1000, 2000),
+            ("https://mmbiz.qpic.cn/b.jpg", None, None),
+        ]
+        assert w.message_type == MessageType.SHORT
+        # user text is escaped; our own markup is kept
+        assert w.text.startswith('<b><a href="https://mp.weixin.qq.com/s/abc">周末 &lt;b&gt;出游&lt;/b&gt;</a></b>')
+        assert "旅行号 &amp; Co" in w.text
+        assert "第一段\n第二段 a &lt; b" in w.text
+        assert "<p>第一段</p><p>第二段 a &lt; b</p>" in w.content
+        assert '<img src="https://mmbiz.qpic.cn/a_orig.jpg"' in w.content
+
+    @pytest.mark.asyncio
+    async def test_text_post(self):
+        w = await _scrape(_page(TEXT_CGI))
+        assert w.title == "今天发布了一个很重要的消息，请大家注意查看并转告给身边的朋友…"  # first 30 chars
+        assert w.author == "短讯号"
+        assert w.timestamp == 1700000001  # milliseconds normalised
+        assert w.media_files == []
+        assert w.message_type == MessageType.SHORT
+        assert w.content.endswith("<p>第二行</p>")
+
+    @pytest.mark.asyncio
+    async def test_long_text_post_becomes_long_message(self):
+        cgi = "{item_show_type: 10, nick_name: 'n', text_page_info: {content_noencode: '" + "长" * 600 + "'}}"
+        w = await _scrape(_page(cgi))
+        assert w.message_type == MessageType.LONG
+
+    @pytest.mark.asyncio
+    async def test_article_with_page_data_keeps_dom_flow_and_adds_time(self):
+        cgi = "{item_show_type: '0' * 1, nick_name: '别名', create_time: '2023-11-15 06:13', ori_create_time: '1700000002'}"
+        w = await _scrape(_page(cgi, ARTICLE_BODY))
+        assert (w.title, w.author, w.timestamp) == ("长文标题", "长文号", 1700000002)
+        assert "<p>正文</p>" in w.content
+        assert w.message_type == MessageType.LONG
+
+    @pytest.mark.asyncio
+    async def test_article_without_page_data(self):
+        w = await _scrape(_page("{broken", ARTICLE_BODY).replace("window.cgiDataNew", "window.other"))
+        assert w.title == "长文标题"
+        assert w.timestamp is None
+
+    @pytest.mark.asyncio
+    async def test_formatted_create_time_alone_gives_no_timestamp(self):
+        w = await _scrape(_page("{item_show_type: 10, nick_name: 'n', create_time: '2026-11-27 10:00',"
+                                " text_page_info: {content_noencode: 'hi'}}"))
+        assert w.timestamp is None
+
+    @pytest.mark.asyncio
+    async def test_unknown_post_type(self):
+        with pytest.raises(ScraperError, match="暂不支持的公众号内容类型：5"):
+            await _scrape(_page("{item_show_type: 5}"))
+
+    @pytest.mark.asyncio
+    async def test_unparseable_page(self):
+        with pytest.raises(ScraperError, match="公众号页面无法解析"):
+            await _scrape("<html><body><p>环境异常，请完成验证</p></body></html>")

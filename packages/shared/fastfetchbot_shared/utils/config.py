@@ -27,6 +27,10 @@ SOCIAL_MEDIA_WEBSITE_PATTERNS = {
         r"((www|m)\.)?douban\.com\/(game|music|movie|book)\/review\/[0-9]+",
     ],
     "wechat": [r"mp\.weixin\.qq\.com\/s", r"mp\.weixin\.qq\.com\/mp\/appmsg\/show"],
+    "wechat_channels": [
+        r"^weixin\.qq\.com\/sph\/\w+",
+        r"^channels\.weixin\.qq\.com\/finder-preview\/pages\/sph",
+    ],
     "threads": [r"(www\.)?threads\.net\/@[a-zA-Z0-9]+\/post"],
     "xiaohongshu": [
         r"(www\.)?xiaohongshu\.com\/(discovery\/item|explore)\/[0-9a-zA-Z_-]+",

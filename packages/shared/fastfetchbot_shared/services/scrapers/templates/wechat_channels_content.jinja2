@@ -1,0 +1,4 @@
+<h2>{{ data.title | e }}</h2>
+{% if data.author %}<p>作者：{{ data.author | e }}</p>{% endif %}
+{# html_body is built (and escaped) in item.py #}
+{{ data.html_body }}

@@ -58,6 +58,9 @@ class ScrapersSettings(BaseSettings):
     ZHIHU_Z_C0: Optional[str] = None
     ZHIHU_D_C0: Optional[str] = None
 
+    # WeChat Channels (视频号): logged-in cookie of yuanbao.tencent.com
+    WECHAT_CHANNELS_YUANBAO_COOKIE: Optional[str] = None
+
     # Reddit
     REDDIT_CLIENT_ID: Optional[str] = None
     REDDIT_CLIENT_SECRET: Optional[str] = None
