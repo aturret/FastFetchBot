@@ -166,6 +166,28 @@ class TestTwitterInit:
         assert tw.instruction == "single"
         assert tw.include_comments is True
 
+    @pytest.mark.parametrize(
+        "url,expected_tid",
+        [
+            ("https://x.com/c1_rls/status/2112107491983237546/photo/1", "2112107491983237546"),
+            ("https://x.com/foxnews/status/2123460180125872585/video/1", "2123460180125872585"),
+            ("https://x.com/user/status/12345/", "12345"),
+            ("https://x.com/user/status/12345?s=20&t=abc", "12345"),
+            ("https://twitter.com/user/statuses/67890", "67890"),
+        ],
+    )
+    def test_tid_extracted_from_url_variants(self, url, expected_tid):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        tw = Twitter(url=url)
+        assert tw.tid == expected_tid
+        assert tw.url == url
+
+    def test_url_without_status_id_raises(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        from fastfetchbot_shared.exceptions import ScraperParseError
+        with pytest.raises(ScraperParseError):
+            Twitter(url="https://x.com/user")
+
 
 # ---------------------------------------------------------------------------
 # get_item / get_twitter
