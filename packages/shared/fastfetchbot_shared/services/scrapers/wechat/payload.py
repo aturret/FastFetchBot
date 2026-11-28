@@ -24,10 +24,53 @@ TEXT_POST = 10
 
 _TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
 _BREAK_RE = re.compile(r"<br\s*/?>", re.IGNORECASE)
-# Implicit casts such as '0' * 1 are not valid JSON5 values.
-_IMPLICIT_INT_RE = re.compile(r"('[^'\n]*'|\"[^\"\n]*\")\s*\*\s*1(?![.\d])")
-# The object ends with "};" and is followed by try/catch and IIFE code.
-_OBJECT_END_RE = re.compile(r"}\s*;.*$", re.DOTALL)
+# Implicit casts such as '0' * 1 (right after a string literal) are not valid JSON5.
+_CAST_RE = re.compile(r"\s*\*\s*1(?![.\d])")
+
+
+def _extract_object_literal(text: str) -> str | None:
+    """The JS object literal starting at text[0] == "{", with implicit casts removed.
+
+    Scans string literals as whole tokens (honouring backslash escapes) and copies
+    `//` and `/* */` comments verbatim (json5 accepts them), so quotes, `* 1`,
+    braces and `};` inside strings or comments are left alone. Returns None if
+    the object never closes.
+    """
+    out: list[str] = []
+    depth = 0
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "/" and text.startswith(("//", "/*"), i):
+            if text.startswith("//", i):
+                end = text.find("\n", i)
+                end = n if end == -1 else end
+            else:
+                end = text.find("*/", i + 2)
+                if end == -1:
+                    return None
+                end += 2
+            out.append(text[i:end])
+            i = end
+            continue
+        if ch in "'\"":
+            j = i + 1
+            while j < n and text[j] != ch:
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(text[i:j])
+            cast = _CAST_RE.match(text, j)
+            i = cast.end() if cast else j
+            continue
+        out.append(ch)
+        i += 1
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return "".join(out)
+    return None
 
 
 def load_cgi_data(scripts: Iterable[str]) -> dict[str, Any] | None:
@@ -43,8 +86,10 @@ def load_cgi_data(scripts: Iterable[str]) -> dict[str, Any] | None:
     if start == -1:
         logger.warning(f"WeChat {PAYLOAD_NAME} has no object literal")
         return None
-    text = _IMPLICIT_INT_RE.sub(r"\1", text[start:])
-    text = _OBJECT_END_RE.sub("}", text, count=1)
+    text = _extract_object_literal(text[start:])
+    if text is None:
+        logger.warning(f"WeChat {PAYLOAD_NAME} object literal is not closed")
+        return None
     try:
         data = json5.loads(text)
     except ValueError as e:

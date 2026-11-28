@@ -418,6 +418,48 @@ class TestLoadCgiData:
     def test_broken_payload_returns_none(self):
         assert wx_payload.load_cgi_data(["window.cgiDataNew = {item_show_type: ;"]) is None
 
+    def test_cast_like_text_inside_strings_is_kept(self):
+        data = wx_payload.load_cgi_data(["""window.cgiDataNew = {
+            item_show_type: '10' * 1,
+            count: "3" * 1,
+            text_page_info: {content_noencode: '价格 "5" * 1 件，单价 \\'2\\' * 1'},
+            title: "say \\"x\\" * 1",
+        };"""])
+        assert data["item_show_type"] == "10"
+        assert data["count"] == "3"
+        assert data["text_page_info"]["content_noencode"] == '价格 "5" * 1 件，单价 \'2\' * 1'
+        assert data["title"] == 'say "x" * 1'
+
+    def test_casts_followed_by_decimals_are_not_casts(self):
+        data = wx_payload.load_cgi_data(["window.cgiDataNew = {a: '1' * 1.5};"])
+        assert data is None  # '1' * 1.5 is not the implicit-int idiom; json5 rejects it
+
+    def test_braces_and_semicolons_inside_strings(self):
+        data = wx_payload.load_cgi_data(["""window.cgiDataNew = {
+            item_show_type: '8' * 1,
+            content_noencode: 'css a{color:red}; b } ; {',
+            title: 't',
+        };
+        var after = {x: 1};"""])
+        assert data["content_noencode"] == "css a{color:red}; b } ; {"
+        assert data["title"] == "t"
+
+    def test_comments_with_quotes_and_braces(self):
+        data = wx_payload.load_cgi_data(["""window.cgiDataNew = {
+            // it's the post type {
+            item_show_type: '8' * 1,
+            /* don't } close */ title: 't',
+            url: 'https://mp.weixin.qq.com/s/x', // trailing comment with '
+        };
+        var after = {x: 1};"""])
+        assert data == {"item_show_type": "8", "title": "t", "url": "https://mp.weixin.qq.com/s/x"}
+
+    def test_unterminated_block_comment_returns_none(self):
+        assert wx_payload.load_cgi_data(["window.cgiDataNew = {a: 1, /* never closed }"]) is None
+
+    def test_unclosed_object_returns_none(self):
+        assert wx_payload.load_cgi_data(["window.cgiDataNew = {a: 'x', b: {c: 1}"]) is None
+
     def test_to_plain_text(self):
         assert wx_payload.to_plain_text("a&lt;br/&gt;b <i>c</i> &amp;amp;") == "a\nb c &"
         assert wx_payload.to_plain_text(None) == ""

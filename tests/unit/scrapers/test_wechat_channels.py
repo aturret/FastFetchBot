@@ -68,6 +68,13 @@ class TestShareId:
         (SHARE, "AbC123xy"),
         ("https://channels.weixin.qq.com/finder-preview/pages/sph?from=x&id=Zz9_k", "Zz9_k"),
         ("https://weixin.qq.com/other/AbC", None),
+        # only the exact `id` key counts
+        ("https://channels.weixin.qq.com/finder-preview/pages/sph?tracking-id=WRONG&id=RIGHT", "RIGHT"),
+        ("https://channels.weixin.qq.com/finder-preview/pages/sph?tracking-id=WRONG", None),
+        ("https://channels.weixin.qq.com/finder-preview/pages/sph?id=bad%20id", None),
+        ("weixin.qq.com/sph/NoScheme1", "NoScheme1"),
+        ("https://evil.example/sph/AbC", None),
+        ("https://channels.weixin.qq.com/finder-preview/pages/feed?id=AbC", None),
     ])
     def test_extract(self, url, expected):
         assert extract_share_id(url) == expected
@@ -133,10 +140,38 @@ class TestFetchChannelsVideo:
         (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {}}}), "暂不支持该类型"),
         (FakeServers(feed={"errCode": 0, "data": []}), "视频号接口数据结构异常"),
         (FakeServers(feed_status=503), "视频号接口返回 HTTP 503"),
+        # malformed nested data and wrongly typed values
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": ["x"]}}), r"数据结构异常（feedInfo）"),
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {"videoUrl": "https://v"}, "authorInfo": "x"}}),
+         r"数据结构异常（authorInfo）"),
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {"h264VideoInfo": "x", "videoUrl": "https://v"}}}),
+         r"数据结构异常（h264VideoInfo）"),
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {"videoUrl": 123}}}), "视频地址的数据类型异常"),
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {"videoUrl": "https://v", "description": {"a": 1}}}}),
+         "视频描述的数据类型异常"),
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {"videoUrl": "https://v"}, "authorInfo": {"nickname": 5}}}),
+         "作者的数据类型异常"),
+        (FakeServers(feed={"errCode": 0, "data": {"feedInfo": {"videoUrl": "https://v", "coverUrl": ["c"]}}}),
+         "封面地址的数据类型异常"),
+        (FakeServers(yuanbao={"code": 0, "data": {"wx_export_id": "E", "playable_url": 42}}),
+         r"元宝接口数据结构异常（playable_url）"),
     ])
     async def test_errors(self, servers, reason):
         with pytest.raises(ScraperError, match=reason):
             await servers.fetch()
+
+    @pytest.mark.asyncio
+    async def test_empty_values_still_fall_back(self):
+        """Empty strings and nulls are missing values, so the next candidate is used."""
+        feed = {"errCode": 0, "data": {
+            "feedInfo": {"h264VideoInfo": {"videoUrl": ""}, "videoUrl": None,
+                         "h265VideoInfo": {"videoUrl": "https://video/h265.mp4"},
+                         "description": "", "coverUrl": None},
+            "authorInfo": None,
+        }}
+        video = await FakeServers(feed=feed).fetch()
+        assert video == ChannelsVideo(description="元宝描述", author="元宝作者",
+                                      video_url="https://video/h265.mp4", cover_url="https://cover/yb.jpg")
 
     @pytest.mark.asyncio
     async def test_network_error(self):

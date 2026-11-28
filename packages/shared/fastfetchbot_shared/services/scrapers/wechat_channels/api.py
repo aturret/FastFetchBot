@@ -30,9 +30,9 @@ FEED_PAGE = "https://channels.weixin.qq.com/finder-preview/pages/feed"
 TIMEOUT = 30.0
 YUANBAO_AUTH_ERROR = "20000"
 
-_SHARE_ID_RE = re.compile(
-    r"(?:weixin\.qq\.com/sph/(\w+)|channels\.weixin\.qq\.com/finder-preview/pages/sph\?[^#]*?\bid=(\w+))"
-)
+_SPH_PATH_RE = re.compile(r"^/sph/(\w+)")
+_ID_RE = re.compile(r"^\w+$")
+FINDER_PREVIEW_PATH = "/finder-preview/pages/sph"
 
 
 @dataclass
@@ -44,8 +44,20 @@ class ChannelsVideo:
 
 
 def extract_share_id(url: str) -> str | None:
-    match = _SHARE_ID_RE.search(url)
-    return (match.group(1) or match.group(2)) if match else None
+    """Share ID from `weixin.qq.com/sph/{id}` or `channels.weixin.qq.com/finder-preview/pages/sph?id={id}`.
+
+    The finder-preview form reads only the exact `id` query key, so keys such as
+    `tracking-id` are never mistaken for it.
+    """
+    parsed = urlparse(url if "://" in url else "https://" + url)
+    host = (parsed.hostname or "").lower()
+    if host == "weixin.qq.com":
+        match = _SPH_PATH_RE.match(parsed.path)
+        return match.group(1) if match else None
+    if host == "channels.weixin.qq.com" and parsed.path.rstrip("/") == FINDER_PREVIEW_PATH:
+        share_id = (parse_qs(parsed.query).get("id") or [""])[0]
+        return share_id if _ID_RE.match(share_id) else None
+    return None
 
 
 def _strip_html(value: str) -> str:
@@ -70,21 +82,41 @@ async def fetch_channels_video(url: str, cookie: str, proxy: str | None = None) 
     except httpx.HTTPError as e:
         raise ScraperError(f"微信视频号请求失败：{type(e).__name__}") from e
 
-    feed_info = feed_data.get("feedInfo") or {}
-    video_url = (
-        (feed_info.get("h264VideoInfo") or {}).get("videoUrl")
-        or feed_info.get("videoUrl")
-        or (feed_info.get("h265VideoInfo") or {}).get("videoUrl")
+    feed_info = _mapping(feed_data.get("feedInfo"), "feedInfo")
+    author_info = _mapping(feed_data.get("authorInfo"), "authorInfo")
+    h264 = _mapping(feed_info.get("h264VideoInfo"), "h264VideoInfo")
+    h265 = _mapping(feed_info.get("h265VideoInfo"), "h265VideoInfo")
+    video_url = _first_text(
+        (h264.get("videoUrl"), feed_info.get("videoUrl"), h265.get("videoUrl")), "视频地址"
     )
     if not video_url:
         raise ScraperError("微信视频号解析失败：暂不支持该类型")
-    author_info = feed_data.get("authorInfo") or {}
     return ChannelsVideo(
-        description=feed_info.get("description") or parse_data.get("desc") or "",
-        author=author_info.get("nickname") or parse_data.get("author") or "",
+        description=_first_text((feed_info.get("description"), parse_data.get("desc")), "视频描述"),
+        author=_first_text((author_info.get("nickname"), parse_data.get("author")), "作者"),
         video_url=video_url,
-        cover_url=feed_info.get("coverUrl") or parse_data.get("cover_url") or None,
+        cover_url=_first_text((feed_info.get("coverUrl"), parse_data.get("cover_url")), "封面地址") or None,
     )
+
+
+def _mapping(value, field: str) -> dict:
+    """A nested object: missing means empty; any other non-mapping is malformed data."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ScraperError(f"微信视频号解析失败：视频号接口数据结构异常（{field}）")
+    return value
+
+
+def _first_text(candidates, what: str) -> str:
+    """First non-empty candidate, which must be a string (later candidates are fallbacks)."""
+    for value in candidates:
+        if value in (None, ""):
+            continue
+        if not isinstance(value, str):
+            raise ScraperError(f"微信视频号解析失败：{what}的数据类型异常")
+        return value
+    return ""
 
 
 async def _yuanbao_parse(client: httpx.AsyncClient, share_url: str, cookie: str) -> dict:
@@ -116,6 +148,8 @@ async def _yuanbao_parse(client: httpx.AsyncClient, share_url: str, cookie: str)
     data = result.get("data")
     if not isinstance(data, dict) or not data.get("wx_export_id") or not data.get("playable_url"):
         raise ScraperError("微信视频号视频不存在或已删除")
+    if not isinstance(data["playable_url"], str):
+        raise ScraperError("微信视频号解析失败：元宝接口数据结构异常（playable_url）")
     return data
 
 
