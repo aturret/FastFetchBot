@@ -1329,6 +1329,20 @@ class TestParseArticleContentRichBlocks:
         html, _ = Twitter.parse_article_content(article)
         assert html == "<p>读取 &lt;素材文件夹&gt; &amp; 剪</p>"
 
+    def test_text_block_newlines_become_br_but_code_keeps_raw(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({"type": "MARKDOWN", "data": {"markdown": "```\nc1\nc2\n```"}})
+        article["content_state"]["blocks"].insert(0, _text_block("unstyled", "l1\nl2"))
+        article["content_state"]["blocks"].insert(1, {
+            "type": "unordered-list-item", "text": "b1\nb2",
+            "inlineStyleRanges": [{"offset": 0, "length": 2, "style": "Bold"}], "entityRanges": [],
+        })
+        html, _ = Twitter.parse_article_content(article)
+        assert html == (
+            "<p>l1<br>l2</p><ul><li><b>b1</b><br>b2</li></ul>"
+            "<pre><code>c1\nc2</code></pre>"
+        )
+
     def test_code_block_newlines_survive_tweet_parsing(self):
         from fastfetchbot_shared.services.scrapers.twitter import Twitter
         article = _atomic_article({"type": "MARKDOWN", "data": {"markdown": "```\nl1\nl2\n```"}})

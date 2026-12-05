@@ -215,8 +215,8 @@ class Twitter(MetadataItem):
             tweet_info["content_group"] += wrap_text_into_html(f"{user_component}: {display_text}")
             tweet_info["text_group"] += f"{user_component}: {display_text}\n"
             # Kept aside so the "\n" -> "<br>" replacement below does not touch
-            # it: article blocks are already HTML elements, and code blocks
-            # (<pre>) must keep their raw newlines.
+            # it: parse_article_content already converts newlines in text
+            # blocks, and code blocks (<pre>) must keep their raw newlines.
             article_html, article_media = Twitter.parse_article_content(article)
             tweet_info["media_files"] += article_media
         else:
@@ -313,9 +313,12 @@ class Twitter(MetadataItem):
                     media_files += atomic_media
                 continue
 
+            # Soft line breaks inside a text block must become <br>: the
+            # Telegraph converter turns raw newlines outside <pre> into spaces.
+            # Code blocks are atomic and handled above, so they keep raw "\n".
             styled_text = _apply_inline_formatting(
                 text, inline_style_ranges, entity_ranges, entity_lookup
-            )
+            ).replace("\n", "<br>")
 
             if list_tag:
                 if open_list_tag is None:
