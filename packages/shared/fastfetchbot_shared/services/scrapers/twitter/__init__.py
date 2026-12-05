@@ -1,6 +1,7 @@
 # TODO: https://rapidapi.com/Glavier/api/twitter135
 import asyncio
 import datetime
+import html
 import re
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
@@ -197,6 +198,7 @@ class Twitter(MetadataItem):
 
     @staticmethod
     def parse_single_tweet_Twitter135(tweet: Dict, retweeted=False) -> Dict:
+        article_html = ""
         tweet_info = {
             "media_files": [],
             "text_group": "",
@@ -212,8 +214,10 @@ class Twitter(MetadataItem):
             )
             tweet_info["content_group"] += wrap_text_into_html(f"{user_component}: {display_text}")
             tweet_info["text_group"] += f"{user_component}: {display_text}\n"
+            # Kept aside so the "\n" -> "<br>" replacement below does not touch
+            # it: article blocks are already HTML elements, and code blocks
+            # (<pre>) must keep their raw newlines.
             article_html, article_media = Twitter.parse_article_content(article)
-            tweet_info["content_group"] += article_html
             tweet_info["media_files"] += article_media
         else:
             text = tweet["full_text"] if tweet.get("full_text") else tweet["text"]
@@ -250,6 +254,7 @@ class Twitter(MetadataItem):
                         )
                     )
         tweet_info["content_group"] = tweet_info["content_group"].replace("\n", "<br>")
+        tweet_info["content_group"] += article_html
         return tweet_info
 
     @staticmethod
@@ -285,6 +290,7 @@ class Twitter(MetadataItem):
 
         html_parts = []
         media_files = []
+        open_list_tag = None  # "ul" / "ol" while consecutive list items are emitted
 
         for block in blocks:
             block_type = block.get("type", "unstyled")
@@ -292,30 +298,38 @@ class Twitter(MetadataItem):
             inline_style_ranges = block.get("inlineStyleRanges", [])
             entity_ranges = block.get("entityRanges", [])
 
+            list_tag = _ARTICLE_LIST_TAGS.get(block_type)
+            if open_list_tag and list_tag != open_list_tag:
+                html_parts.append(f"</{open_list_tag}>")
+                open_list_tag = None
+
             if block_type == "atomic":
                 for er in entity_ranges:
                     entity = entity_lookup.get(str(er["key"]))
-                    if entity and entity.get("type") == "MEDIA":
-                        for media_item in entity.get("data", {}).get("mediaItems", []):
-                            media_id = media_item.get("mediaId", "")
-                            media_url = _find_article_media_url(article, media_id)
-                            if media_url:
-                                html_parts.append(f"<img src='{media_url}'/>")
-                                media_files.append(MediaFile(
-                                    media_type="image",
-                                    url=media_url,
-                                    caption="",
-                                ))
+                    if not entity:
+                        continue
+                    atomic_html, atomic_media = _render_article_atomic_entity(article, entity)
+                    html_parts.append(atomic_html)
+                    media_files += atomic_media
                 continue
 
             styled_text = _apply_inline_formatting(
                 text, inline_style_ranges, entity_ranges, entity_lookup
             )
 
-            if block_type == "header-two":
-                html_parts.append(f"<h2>{styled_text}</h2>")
+            if list_tag:
+                if open_list_tag is None:
+                    html_parts.append(f"<{list_tag}>")
+                    open_list_tag = list_tag
+                html_parts.append(f"<li>{styled_text}</li>")
+            elif block_type in _ARTICLE_BLOCK_TAGS:
+                tag = _ARTICLE_BLOCK_TAGS[block_type]
+                html_parts.append(f"<{tag}>{styled_text}</{tag}>")
             else:
                 html_parts.append(f"<p>{styled_text}</p>")
+
+        if open_list_tag:
+            html_parts.append(f"</{open_list_tag}>")
 
         return "".join(html_parts), media_files
 
@@ -332,13 +346,94 @@ class Twitter(MetadataItem):
         }
 
 
-def _find_article_media_url(article: Dict, media_id: str) -> str:
+_ARTICLE_BLOCK_TAGS = {
+    "header-one": "h1",
+    "header-two": "h2",
+    "header-three": "h3",
+    "blockquote": "blockquote",
+}
+_ARTICLE_LIST_TAGS = {
+    "unordered-list-item": "ul",
+    "ordered-list-item": "ol",
+}
+_CODE_FENCE_RE = re.compile(r"^\s*```([^\n`]*)\n(.*?)\n?```\s*$", re.DOTALL)
+
+
+def _render_article_atomic_entity(article: Dict, entity: Dict) -> Tuple[str, List[MediaFile]]:
+    """Render one entity of an article ``atomic`` block (media, code block, embedded post)."""
+    entity_type = entity.get("type")
+    data = entity.get("data", {})
+    if entity_type == "MEDIA":
+        html_parts = []
+        media_files = []
+        for media_item in data.get("mediaItems", []):
+            media_id = media_item.get("mediaId", "")
+            media_type, media_url = _find_article_media(article, media_id)
+            if not media_url:
+                logger.warning(f"Twitter article media {media_id} not found in media_entities")
+                continue
+            if media_type == "video":
+                html_parts.append(f'<video controls="controls" src="{html.escape(media_url)}"></video>')
+            else:
+                html_parts.append(f"<img src='{media_url}'/>")
+            media_files.append(MediaFile(media_type=media_type, url=media_url, caption=""))
+        return "".join(html_parts), media_files
+    if entity_type == "MARKDOWN":
+        return _markdown_code_to_html(data.get("markdown", "")), []
+    if entity_type == "TWEET":
+        tweet_id = data.get("tweetId")
+        if not tweet_id:
+            logger.warning("Twitter article TWEET entity without tweetId")
+            return "", []
+        # The blockquote uses twitter.com (not x.com) so the Telegraph converter
+        # turns it into an embedded post. The converter drops the blockquote's
+        # own link, so the post link is also kept as a visible paragraph.
+        embed_url = f"https://twitter.com/i/status/{tweet_id}"
+        post_url = f"https://x.com/i/status/{tweet_id}"
+        return (
+            f'<blockquote class="twitter-tweet"><a href="{embed_url}">{post_url}</a></blockquote>'
+            f'<p>Embedded post: <a href="{post_url}">{post_url}</a></p>',
+            [],
+        )
+    if entity_type != "LINK":
+        logger.warning(f"Unsupported Twitter article atomic entity type: {entity_type}")
+    return "", []
+
+
+def _markdown_code_to_html(markdown: str) -> str:
+    """Convert a fenced markdown code block from an article into ``<pre><code>``."""
+    if not markdown.strip():
+        return ""
+    match = _CODE_FENCE_RE.match(markdown)
+    if match:
+        lang, body = match.group(1).strip(), match.group(2)
+    else:
+        lang, body = "", markdown
+    class_attr = f' class="language-{html.escape(lang)}"' if lang else ""
+    return f"<pre><code{class_attr}>{html.escape(body, quote=False)}</code></pre>"
+
+
+def _find_article_media(article: Dict, media_id: str) -> Tuple[str, str]:
+    """Return ``(media_type, url)`` for an article media id, or ``("", "")`` if not found."""
     for entity in article.get("media_entities", []):
-        if str(entity.get("media_id")) == str(media_id):
-            media_info = entity.get("media_info", {})
-            url = media_info.get("original_img_url", "")
-            return url
-    return ""
+        if str(entity.get("media_id")) != str(media_id):
+            continue
+        media_info = entity.get("media_info", {})
+        if media_info.get("__typename") == "ApiVideo":
+            mp4_variants = [
+                v for v in media_info.get("variants", [])
+                if v.get("content_type") == "video/mp4" and v.get("url")
+            ]
+            if not mp4_variants:
+                return "", ""
+            best = max(mp4_variants, key=lambda v: v.get("bit_rate", 0))
+            return "video", best["url"]
+        return "image", media_info.get("original_img_url", "")
+    return "", ""
+
+
+def _find_article_media_url(article: Dict, media_id: str) -> str:
+    return _find_article_media(article, media_id)[1]
 
 
 def _parse_twitter_created_at(created_at: str | None) -> int | None:
@@ -360,7 +455,7 @@ def _apply_inline_formatting(
         entity_lookup: Dict,
 ) -> str:
     if not text or (not style_ranges and not entity_ranges):
-        return text
+        return html.escape(text, quote=False)
 
     n = len(text)
     bold = [False] * n
@@ -394,13 +489,13 @@ def _apply_inline_formatting(
         j = i
         while j < n and bold[j] == cur_bold and italic[j] == cur_italic and link_url[j] == cur_link:
             j += 1
-        segment = text[i:j]
+        segment = html.escape(text[i:j], quote=False)
         if cur_bold:
             segment = f"<b>{segment}</b>"
         if cur_italic:
             segment = f"<i>{segment}</i>"
         if cur_link:
-            segment = f"<a href='{cur_link}'>{segment}</a>"
+            segment = f"<a href='{html.escape(cur_link)}'>{segment}</a>"
         result.append(segment)
         i = j
 
