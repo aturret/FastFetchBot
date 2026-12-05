@@ -1216,6 +1216,145 @@ class TestParseArticleContent:
         assert media == []
 
 
+def _atomic_article(entity: dict, media_entities=None) -> dict:
+    article = {
+        "content_state": {
+            "blocks": [
+                {"type": "atomic", "text": " ", "inlineStyleRanges": [], "entityRanges": [{"key": 0}]}
+            ],
+            "entityMap": [{"key": 0, "value": entity}],
+        }
+    }
+    if media_entities is not None:
+        article["media_entities"] = media_entities
+    return article
+
+
+def _text_block(block_type: str, text: str) -> dict:
+    return {"type": block_type, "text": text, "inlineStyleRanges": [], "entityRanges": []}
+
+
+class TestParseArticleContentRichBlocks:
+    def test_markdown_code_block(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({
+            "type": "MARKDOWN",
+            "data": {"markdown": "```bash\necho \"a\" >> <dir> && ls\nsecond line\n```"},
+        })
+        html, media = Twitter.parse_article_content(article)
+        assert html == (
+            '<pre><code class="language-bash">echo "a" &gt;&gt; &lt;dir&gt; &amp;&amp; ls\n'
+            "second line</code></pre>"
+        )
+        assert media == []
+
+    def test_markdown_without_fence(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({"type": "MARKDOWN", "data": {"markdown": "plain <code>"}})
+        html, _ = Twitter.parse_article_content(article)
+        assert html == "<pre><code>plain &lt;code&gt;</code></pre>"
+
+    def test_embedded_tweet(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({"type": "TWEET", "data": {"tweetId": "2082684917390205321"}})
+        html, media = Twitter.parse_article_content(article)
+        assert html == (
+            '<blockquote class="twitter-tweet">'
+            '<a href="https://twitter.com/i/status/2082684917390205321">'
+            "https://x.com/i/status/2082684917390205321</a></blockquote>"
+            '<p>Embedded post: <a href="https://x.com/i/status/2082684917390205321">'
+            "https://x.com/i/status/2082684917390205321</a></p>"
+        )
+        assert media == []
+
+    def test_video_media_uses_highest_bitrate_mp4(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article(
+            {"type": "MEDIA", "data": {"mediaItems": [{"mediaId": "7"}]}},
+            media_entities=[{
+                "media_id": "7",
+                "media_info": {
+                    "__typename": "ApiVideo",
+                    "preview_image": {"original_img_url": "https://img/thumb.jpg"},
+                    "variants": [
+                        {"bit_rate": 256000, "content_type": "video/mp4", "url": "https://v/low.mp4"},
+                        {"bit_rate": 10368000, "content_type": "video/mp4", "url": "https://v/high.mp4"},
+                        {"content_type": "application/x-mpegURL", "url": "https://v/pl.m3u8"},
+                    ],
+                },
+            }],
+        )
+        html, media = Twitter.parse_article_content(article)
+        assert html == '<video controls="controls" src="https://v/high.mp4"></video>'
+        assert len(media) == 1
+        assert media[0].media_type == "video"
+        assert media[0].url == "https://v/high.mp4"
+
+    def test_headers_and_lists(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = {
+            "content_state": {
+                "blocks": [
+                    _text_block("header-one", "Chapter"),
+                    _text_block("unordered-list-item", "a"),
+                    _text_block("unordered-list-item", "b"),
+                    _text_block("ordered-list-item", "one"),
+                    _text_block("unstyled", "after"),
+                    _text_block("ordered-list-item", "last"),
+                ],
+                "entityMap": [],
+            }
+        }
+        html, _ = Twitter.parse_article_content(article)
+        assert html == (
+            "<h1>Chapter</h1><ul><li>a</li><li>b</li></ul><ol><li>one</li></ol>"
+            "<p>after</p><ol><li>last</li></ol>"
+        )
+
+    def test_list_closed_before_atomic_block(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({"type": "TWEET", "data": {"tweetId": "1"}})
+        article["content_state"]["blocks"].insert(0, _text_block("unordered-list-item", "x"))
+        html, _ = Twitter.parse_article_content(article)
+        assert html.startswith("<ul><li>x</li></ul><blockquote")
+
+    def test_text_is_escaped(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = {
+            "content_state": {
+                "blocks": [_text_block("unstyled", "读取 <素材文件夹> & 剪")],
+                "entityMap": [],
+            }
+        }
+        html, _ = Twitter.parse_article_content(article)
+        assert html == "<p>读取 &lt;素材文件夹&gt; &amp; 剪</p>"
+
+    def test_text_block_newlines_become_br_but_code_keeps_raw(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({"type": "MARKDOWN", "data": {"markdown": "```\nc1\nc2\n```"}})
+        article["content_state"]["blocks"].insert(0, _text_block("unstyled", "l1\nl2"))
+        article["content_state"]["blocks"].insert(1, {
+            "type": "unordered-list-item", "text": "b1\nb2",
+            "inlineStyleRanges": [{"offset": 0, "length": 2, "style": "Bold"}], "entityRanges": [],
+        })
+        html, _ = Twitter.parse_article_content(article)
+        assert html == (
+            "<p>l1<br>l2</p><ul><li><b>b1</b><br>b2</li></ul>"
+            "<pre><code>c1\nc2</code></pre>"
+        )
+
+    def test_code_block_newlines_survive_tweet_parsing(self):
+        from fastfetchbot_shared.services.scrapers.twitter import Twitter
+        article = _atomic_article({"type": "MARKDOWN", "data": {"markdown": "```\nl1\nl2\n```"}})
+        article["title"] = "T"
+        tweet = {
+            "tid": "1", "name": "N", "username": "u", "full_text": None, "text": "t",
+            "media": None, "article": article,
+        }
+        info = Twitter.parse_single_tweet_Twitter135(tweet)
+        assert "<pre><code>l1\nl2</code></pre>" in info["content_group"]
+
+
 # ---------------------------------------------------------------------------
 # _get_request_headers
 # ---------------------------------------------------------------------------
@@ -1280,6 +1419,15 @@ class TestFindArticleMediaUrl:
 # ---------------------------------------------------------------------------
 # _apply_inline_formatting (module-level)
 # ---------------------------------------------------------------------------
+
+class TestApplyInlineFormattingEscaping:
+    def test_escapes_styled_and_plain_segments(self):
+        from fastfetchbot_shared.services.scrapers.twitter import _apply_inline_formatting
+        result = _apply_inline_formatting(
+            "<a> & <b>", [{"offset": 0, "length": 3, "style": "Bold"}], [], {}
+        )
+        assert result == "<b>&lt;a&gt;</b> &amp; &lt;b&gt;"
+
 
 class TestApplyInlineFormatting:
     def test_empty_text(self):
