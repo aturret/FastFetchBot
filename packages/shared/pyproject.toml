@@ -34,6 +34,7 @@ scrapers = [
     "zyte-api>=0.8.1",
     "xhshow>=0.2.0",
     "json5>=0.9.25",
+    "gmssl>=3.2.2",
 ]
 
 [build-system]

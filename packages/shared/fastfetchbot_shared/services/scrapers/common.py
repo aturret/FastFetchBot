@@ -14,6 +14,7 @@ from fastfetchbot_shared.services.scrapers import (
     threads,
     bilibili,
     wechat_channels,
+    douyin,
 )
 from fastfetchbot_shared.services.scrapers.scraper_manager import ScraperManager
 from fastfetchbot_shared.utils.logger import logger
@@ -49,6 +50,7 @@ class InfoExtractService(object):
         "xiaohongshu": xiaohongshu.Xiaohongshu,
         "bilibili_status": bilibili.BilibiliStatus,
         "wechat_channels": wechat_channels.WechatChannels,
+        "douyin": douyin.Douyin,
     }
 
     def __init__(

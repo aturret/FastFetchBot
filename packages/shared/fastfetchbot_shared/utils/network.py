@@ -15,6 +15,9 @@ from fastfetchbot_shared.config import settings
 from fastfetchbot_shared.utils.image import check_image_type
 from fastfetchbot_shared.utils.logger import logger
 
+DOWNLOAD_CONNECT_TIMEOUT = 10
+DOWNLOAD_CONNECT_RETRIES = 2
+
 
 async def get_response(
         url: str, headers: dict = None, params: dict = None, client: httpx.AsyncClient = None
@@ -146,10 +149,13 @@ async def download_file_by_metadata_item(
         headers["referer"] = data["url"]
         if data["category"] in ["reddit"]:
             headers["Accept"] = "image/avif,image/webp,*/*"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                url=url, headers=headers, timeout=settings.HTTP_REQUEST_TIMEOUT
-            )
+        # Media CDNs far from the server (e.g. Douyin's) sometimes fail the TLS
+        # handshake; fail the connect fast and retry it on a new connection.
+        async with httpx.AsyncClient(
+            transport=httpx.AsyncHTTPTransport(retries=DOWNLOAD_CONNECT_RETRIES),
+            timeout=httpx.Timeout(settings.HTTP_REQUEST_TIMEOUT, connect=DOWNLOAD_CONNECT_TIMEOUT),
+        ) as client:
+            response = await client.get(url=url, headers=headers)
             # if redirect 302, get the final url
             if response.status_code == 302 or response.status_code == 301:
                 url = response.headers["Location"]

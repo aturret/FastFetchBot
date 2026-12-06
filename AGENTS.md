@@ -179,6 +179,7 @@ See `template.env` for a complete reference. Key variables:
 - Most scrapers require authentication cookies/tokens
 - Use browser extension "Get cookies.txt LOCALLY" to extract cookies
 - Zhihu cookies: set `ZHIHU_Z_C0` and `ZHIHU_D_C0` (preferred), or store all cookies in `conf/zhihu_cookies.json` as a fallback
+- Douyin (抖音): optional `DOUYIN_COOKIE` (logged-in douyin.com cookie with `UIFID_TEMP`) for the signed web API fallback
 - WeChat Channels (视频号): set `WECHAT_CHANNELS_YUANBAO_COOKIE` to a logged-in yuanbao.tencent.com cookie (internal Yuanbao API; account risk)
 - Store Xiaohongshu cookies in `conf/xhs_cookies.txt` (single-line cookie string, e.g. `a1=x; web_id=x; web_session=x`)
 - Xiaohongshu API requests are signed locally with the open-source `xhshow` library (no sign server). The cookie is optional: with a logged-in cookie the signed feed API is used first; otherwise the scraper falls back to the note web page (guest session) and the mobile H5 page

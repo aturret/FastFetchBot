@@ -195,6 +195,7 @@ See `template.env` for a complete reference with comments.
 | Xiaohongshu | See [Xiaohongshu Setup](#xiaohongshu-setup) below |
 | Instagram | `X_RAPIDAPI_KEY` |
 | Zhihu | Set `ZHIHU_Z_C0` and `ZHIHU_D_C0` (recommended), or store all cookies in `conf/zhihu_cookies.json` as a fallback |
+| Douyin (抖音) | Optional `DOUYIN_COOKIE` (logged-in douyin.com cookie with `UIFID_TEMP`); public share pages work without it |
 | WeChat Channels (视频号) | `WECHAT_CHANNELS_YUANBAO_COOKIE`: cookie of a logged-in yuanbao.tencent.com session (uses Yuanbao's internal API; account risk) |
 
 #### Xiaohongshu Setup

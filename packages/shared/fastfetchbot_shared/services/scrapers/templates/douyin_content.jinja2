@@ -1,0 +1,5 @@
+<h2>{{ data.title | e }}</h2>
+{% if data.author %}<p>作者：<a href="{{ data.author_url | e }}">{{ data.author | e }}</a></p>{% endif %}
+<p>点赞：{{ data.like_count or 0 }} 评论：{{ data.comment_count or 0 }} 分享：{{ data.share_count or 0 }} 收藏：{{ data.collect_count or 0 }}</p>
+{# html_body is built (and escaped) in item.py #}
+{{ data.html_body }}

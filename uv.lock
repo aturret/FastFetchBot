@@ -732,6 +732,7 @@ dependencies = [
     { name = "fastfetchbot-file-export" },
     { name = "fastfetchbot-shared", extra = ["mongodb", "postgres"] },
     { name = "firecrawl-py" },
+    { name = "gmssl" },
     { name = "gunicorn" },
     { name = "html-telegraph-poster-v2" },
     { name = "httpx" },
@@ -781,6 +782,7 @@ requires-dist = [
     { name = "fastfetchbot-file-export", editable = "packages/file-export" },
     { name = "fastfetchbot-shared", extras = ["postgres", "mongodb"], editable = "packages/shared" },
     { name = "firecrawl-py", specifier = ">=4.27.0,<5.0.0" },
+    { name = "gmssl", specifier = ">=3.2.2,<4.0.0" },
     { name = "gunicorn", specifier = ">=26.0.0,<27.0.0" },
     { name = "html-telegraph-poster-v2", specifier = ">=0.2.5,<0.3.0" },
     { name = "httpx", specifier = ">=0.28.1,<0.29.0" },
@@ -916,6 +918,7 @@ scrapers = [
     { name = "asyncpraw" },
     { name = "atproto" },
     { name = "firecrawl-py" },
+    { name = "gmssl" },
     { name = "html-telegraph-poster-v2" },
     { name = "jinja2" },
     { name = "jmespath" },
@@ -938,6 +941,7 @@ requires-dist = [
     { name = "beautifulsoup4", specifier = ">=4.13.4" },
     { name = "fake-useragent", specifier = ">=1.5.1" },
     { name = "firecrawl-py", marker = "extra == 'scrapers'", specifier = ">=4.13.0" },
+    { name = "gmssl", marker = "extra == 'scrapers'", specifier = ">=3.2.2" },
     { name = "html-telegraph-poster-v2", marker = "extra == 'scrapers'", specifier = ">=0.2.5" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "jinja2", marker = "extra == 'scrapers'", specifier = ">=3.1.6" },
@@ -1070,6 +1074,17 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/b8/af/38e51a553dd66eb064cdf193841f16f077585d4d28394c2fa6235cb41765/frozenlist-1.8.0-cp312-cp312-win_amd64.whl", hash = "sha256:34187385b08f866104f0c0617404c8eb08165ab1272e884abc89c112e9c00746", size = 44591, upload-time = "2025-10-06T05:36:24.958Z" },
     { url = "https://files.pythonhosted.org/packages/a7/06/1dc65480ab147339fecc70797e9c2f69d9cea9cf38934ce08df070fdb9cb/frozenlist-1.8.0-cp312-cp312-win_arm64.whl", hash = "sha256:fe3c58d2f5db5fbd18c2987cba06d51b0529f52bc3a6cdc33d3f4eab725104bd", size = 40102, upload-time = "2025-10-06T05:36:26.333Z" },
     { url = "https://files.pythonhosted.org/packages/9a/9a/e35b4a917281c0b8419d4207f4334c8e8c5dbf4f3f5f9ada73958d937dcc/frozenlist-1.8.0-py3-none-any.whl", hash = "sha256:0c18a16eab41e82c295618a77502e17b195883241c563b00f0aa5106fc4eaa0d", size = 13409, upload-time = "2025-10-06T05:38:16.721Z" },
+]
+
+[[package]]
+name = "gmssl"
+version = "3.2.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pycryptodomex" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/b1/01d707a2edfaad77715b2d27e5fbf14b6bcd34dd72ea179a5facfe4b1dd7/gmssl-3.2.2-py3-none-any.whl", hash = "sha256:59f069a91eb19ef59b9e7be4d436ed01c92ce064d3d7d45a8778fc07fd2cd068", size = 10185, upload-time = "2023-02-23T06:01:39.296Z" },
 ]
 
 [[package]]

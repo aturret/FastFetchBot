@@ -12,6 +12,7 @@ from fastfetchbot_shared.services.scrapers import (
     general,
     bilibili,
     wechat_channels,
+    douyin,
 )
 from fastfetchbot_shared.services.scrapers.common import InfoExtractService
 from fastfetchbot_shared.services.scrapers.scraper_manager import ScraperManager
@@ -32,4 +33,5 @@ __all__ = [
     "general",
     "bilibili",
     "wechat_channels",
+    "douyin",
 ]

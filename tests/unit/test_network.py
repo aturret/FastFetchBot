@@ -1,3 +1,4 @@
+import httpx
 """Tests for exception handling in packages/shared/fastfetchbot_shared/utils/network.py"""
 
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -30,6 +31,41 @@ class TestDownloadFileByMetadataItem:
 
         assert isinstance(result, NamedBytesIO)
         assert result.name.endswith(".jpg")
+
+    @pytest.mark.asyncio
+    async def test_connect_timeout_is_retried(self):
+        """A flaky TLS handshake is retried on a fresh connection, with a short connect timeout."""
+        import httpcore
+        from fastfetchbot_shared.utils import network
+
+        attempts = []
+
+        async def flaky_connect(self, host, port, **kwargs):
+            attempts.append(host)
+            if len(attempts) == 1:
+                raise httpcore.ConnectTimeout("handshake timed out")
+            return httpcore.AsyncMockStream(
+                [b"HTTP/1.1 200 OK\r\n", b"Content-Length: 3\r\n\r\n", b"img"]
+            )
+
+        captured = {}
+        real_client = httpx.AsyncClient
+
+        def make_client(**kwargs):
+            captured.update(kwargs)
+            return real_client(**kwargs)
+
+        with patch("httpcore._backends.auto.AutoBackend.connect_tcp", flaky_connect), \
+             patch("fastfetchbot_shared.utils.network.httpx.AsyncClient", side_effect=make_client), \
+             patch("fastfetchbot_shared.utils.network.get_random_user_agent", return_value="TestAgent"):
+            result = await network.download_file_by_metadata_item(
+                url="https://cdn.example.com/a.jpeg",
+                data={"url": "https://example.com", "category": "douyin"},
+            )
+
+        assert result.getvalue() == b"img"
+        assert len(attempts) == 2
+        assert captured["timeout"].connect == network.DOWNLOAD_CONNECT_TIMEOUT
 
     @pytest.mark.asyncio
     async def test_network_error_raises(self):

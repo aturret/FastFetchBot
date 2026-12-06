@@ -27,6 +27,11 @@ SOCIAL_MEDIA_WEBSITE_PATTERNS = {
         r"((www|m)\.)?douban\.com\/(game|music|movie|book)\/review\/[0-9]+",
     ],
     "wechat": [r"mp\.weixin\.qq\.com\/s", r"mp\.weixin\.qq\.com\/mp\/appmsg\/show"],
+    "douyin": [
+        r"^v\.douyin\.com\/\w+",
+        r"^(www\.)?douyin\.com\/(video|note)\/\d+",
+        r"^(www\.)?iesdouyin\.com\/share\/(video|note|slides)\/\d+",
+    ],
     "wechat_channels": [
         r"^weixin\.qq\.com\/sph\/\w+",
         r"^channels\.weixin\.qq\.com\/finder-preview\/pages\/sph",
