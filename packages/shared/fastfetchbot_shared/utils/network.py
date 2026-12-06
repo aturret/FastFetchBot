@@ -151,14 +151,20 @@ async def download_file_by_metadata_item(
             headers["Accept"] = "image/avif,image/webp,*/*"
         # Media CDNs far from the server (e.g. Douyin's) sometimes fail the TLS
         # handshake; fail the connect fast and retry it on a new connection.
+        # Play URLs (e.g. Douyin's aweme/v1/play) answer with a redirect to the
+        # CDN; without following it the redirect page would be saved as the file.
         async with httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(retries=DOWNLOAD_CONNECT_RETRIES),
             timeout=httpx.Timeout(settings.HTTP_REQUEST_TIMEOUT, connect=DOWNLOAD_CONNECT_TIMEOUT),
+            follow_redirects=True,
         ) as client:
             response = await client.get(url=url, headers=headers)
-            # if redirect 302, get the final url
-            if response.status_code == 302 or response.status_code == 301:
-                url = response.headers["Location"]
+        if isinstance(response.status_code, int) and response.status_code >= 400:
+            raise httpx.HTTPStatusError(
+                f"HTTP {response.status_code} for {url}", request=response.request, response=response
+            )
+        if isinstance(response.url, httpx.URL):
+            url = str(response.url)  # final URL, for the file extension below
         file_data = response.content
         if file_name is None:
             file_format = file_format if file_format else url.split(".")[-1]

@@ -85,6 +85,52 @@ class TestDownloadFileByMetadataItem:
                 )
 
     @pytest.mark.asyncio
+    async def test_follows_redirect_to_the_real_file(self):
+        """A play URL that 302s to the CDN must yield the video, not the redirect page."""
+        from fastfetchbot_shared.utils import network
+
+        def handler(request):
+            if request.url.host == "aweme.snssdk.com":
+                return httpx.Response(302, headers={"Location": "https://cdn.example.com/v/abc"},
+                                      content=b"<html>redirect</html>")
+            return httpx.Response(200, content=b"\x00" * 2048, headers={"Content-Type": "video/mp4"})
+
+        real_client = httpx.AsyncClient
+
+        def make_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_client(**kwargs)
+
+        with patch("fastfetchbot_shared.utils.network.httpx.AsyncClient", side_effect=make_client), \
+             patch("fastfetchbot_shared.utils.network.get_random_user_agent", return_value="TestAgent"):
+            result = await network.download_file_by_metadata_item(
+                url="https://aweme.snssdk.com/aweme/v1/play/?video_id=v1",
+                data={"url": "https://www.douyin.com/video/1", "category": "douyin"},
+                file_format="mp4",
+            )
+
+        assert result.size == 2048
+        assert result.name.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_http_error_status_raises(self):
+        from fastfetchbot_shared.utils import network
+
+        real_client = httpx.AsyncClient
+
+        def make_client(**kwargs):
+            kwargs["transport"] = httpx.MockTransport(lambda r: httpx.Response(403, content=b"denied"))
+            return real_client(**kwargs)
+
+        with patch("fastfetchbot_shared.utils.network.httpx.AsyncClient", side_effect=make_client), \
+             patch("fastfetchbot_shared.utils.network.get_random_user_agent", return_value="TestAgent"):
+            with pytest.raises(httpx.HTTPStatusError):
+                await network.download_file_by_metadata_item(
+                    url="https://cdn.example.com/a.jpeg",
+                    data={"url": "https://example.com", "category": "douyin"},
+                )
+
+    @pytest.mark.asyncio
     async def test_redirect_follows_location(self):
         from fastfetchbot_shared.utils.network import download_file_by_metadata_item
 
