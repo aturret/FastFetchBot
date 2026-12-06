@@ -141,6 +141,47 @@ class TestMediaFilesPackagingDownloadFailure:
 # ---------------------------------------------------------------------------
 
 
+class TestDownloadMediaWithFallbacks:
+    @pytest.mark.asyncio
+    async def test_tries_fallback_urls_in_order(self):
+        from core.services.message_sender import download_media_with_fallbacks
+
+        good = MagicMock()
+        mock = AsyncMock(side_effect=[RuntimeError("timeout"), good])
+        item = {"url": "https://a/1.jpeg", "fallback_urls": ["https://b/1.webp", "https://c/1.webp"]}
+        with patch("core.services.message_sender.download_file_by_metadata_item", mock):
+            io_object, url = await download_media_with_fallbacks(item, data={})
+        assert (io_object, url) == (good, "https://b/1.webp")
+        assert [c.args[0] for c in mock.call_args_list] == ["https://a/1.jpeg", "https://b/1.webp"]
+
+    @pytest.mark.asyncio
+    async def test_raises_last_error_when_all_fail(self):
+        from core.services.message_sender import download_media_with_fallbacks
+
+        mock = AsyncMock(side_effect=[RuntimeError("first"), ValueError("last")])
+        item = {"url": "https://a/1.jpeg", "fallback_urls": ["https://b/1.webp"]}
+        with patch("core.services.message_sender.download_file_by_metadata_item", mock):
+            with pytest.raises(ValueError, match="last"):
+                await download_media_with_fallbacks(item, data={})
+
+    @pytest.mark.asyncio
+    async def test_packaging_uses_fallback_url(self):
+        from io import BytesIO
+        from PIL import Image as PILImage
+        from fastfetchbot_shared.models.classes import NamedBytesIO
+        from core.services.message_sender import media_files_packaging
+
+        buf = BytesIO()
+        PILImage.new("RGB", (10, 10)).save(buf, format="JPEG")
+        image = NamedBytesIO(buf.getvalue(), name="media.jpeg")
+        mock = AsyncMock(side_effect=[RuntimeError("timeout"), image])
+        media_files = [{"media_type": "image", "url": "https://a/1.jpeg", "fallback_urls": ["https://b/1.jpeg"]}]
+        data = {"url": "https://example.com", "category": "douyin", "message_type": "short"}
+        with patch("core.services.message_sender.download_file_by_metadata_item", mock):
+            media_group, file_group, _ = await media_files_packaging(media_files, data)
+        assert len(media_group) == 1 and file_group == []
+
+
 class TestMediaFilesPackagingFileIdShortcut:
     """Test that media_files_packaging uses telegram_file_id when available."""
 

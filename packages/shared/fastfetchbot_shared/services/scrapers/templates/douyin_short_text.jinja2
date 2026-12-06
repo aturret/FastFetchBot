@@ -1,0 +1,4 @@
+<b><a href="{{ data.url | e }}">{{ data.title | e }}</a></b>{% if data.author %} - <a href="{{ data.author_url | e }}">{{ data.author | e }}</a>{% endif %}
+{% if data.raw_content %}
+{{ data.raw_content | e }}
+{% endif %}

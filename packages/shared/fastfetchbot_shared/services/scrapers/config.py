@@ -61,6 +61,9 @@ class ScrapersSettings(BaseSettings):
     # WeChat Channels (视频号): logged-in cookie of yuanbao.tencent.com
     WECHAT_CHANNELS_YUANBAO_COOKIE: Optional[str] = None
 
+    # Douyin: optional logged-in cookie for the signed web API fallback
+    DOUYIN_COOKIE: Optional[str] = None
+
     # Reddit
     REDDIT_CLIENT_ID: Optional[str] = None
     REDDIT_CLIENT_SECRET: Optional[str] = None

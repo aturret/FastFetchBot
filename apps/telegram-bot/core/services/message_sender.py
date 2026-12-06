@@ -232,6 +232,28 @@ def message_formatting(data: dict) -> str:
     return text
 
 
+async def download_media_with_fallbacks(
+    media_item: dict, data: dict, file_format: str = None
+) -> tuple[NamedBytesIO, str]:
+    """Download a media item, trying its `fallback_urls` in turn when `url` fails.
+
+    Returns the file and the URL it came from; raises the last error if all fail.
+    """
+    urls = [media_item["url"], *(media_item.get("fallback_urls") or [])]
+    for index, url in enumerate(urls):
+        try:
+            io_object = await download_file_by_metadata_item(
+                url, data=data, file_format=file_format
+            )
+            return io_object, url
+        except Exception as e:
+            if index + 1 == len(urls):
+                raise
+            logger.warning(
+                f"Media download failed ({type(e).__name__}), trying fallback URL {index + 1}"
+            )
+
+
 async def media_files_packaging(media_files: list, data: dict) -> tuple:
     """
     Download the media files from data["media_files"] and package them into a list of media group or file group for
@@ -291,6 +313,7 @@ async def media_files_packaging(media_files: list, data: dict) -> tuple:
             media_item["media_type"] in ["image", "gif", "video"]
             and data["message_type"] == "long"
         ):
+            downloaded_url = media_item["url"]
             # check the url validity
             url_parser = urlparse(media_item["url"])
             if url_parser.scheme in [
@@ -299,8 +322,8 @@ async def media_files_packaging(media_files: list, data: dict) -> tuple:
             ]:  # if the url is a http url, download the file
                 file_format = "mp4" if media_item["media_type"] == "video" else None
                 try:
-                    io_object = await download_file_by_metadata_item(
-                        media_item["url"], data=data, file_format=file_format
+                    io_object, downloaded_url = await download_media_with_fallbacks(
+                        media_item, data=data, file_format=file_format
                     )
                 except Exception:
                     logger.warning(f"Skipping media download: {media_item['url']}")
@@ -331,7 +354,7 @@ async def media_files_packaging(media_files: list, data: dict) -> tuple:
                     continue
             # check media files' type and process them by their type
             if media_item["media_type"] == "image":
-                image_url = media_item["url"]
+                image_url = downloaded_url
                 ext = await check_image_type(io_object)
                 # jpg to jpeg, ignore case
                 if ext.lower() == "jpg":

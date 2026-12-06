@@ -15,6 +15,9 @@ from fastfetchbot_shared.config import settings
 from fastfetchbot_shared.utils.image import check_image_type
 from fastfetchbot_shared.utils.logger import logger
 
+DOWNLOAD_CONNECT_TIMEOUT = 10
+DOWNLOAD_CONNECT_RETRIES = 2
+
 
 async def get_response(
         url: str, headers: dict = None, params: dict = None, client: httpx.AsyncClient = None
@@ -146,13 +149,29 @@ async def download_file_by_metadata_item(
         headers["referer"] = data["url"]
         if data["category"] in ["reddit"]:
             headers["Accept"] = "image/avif,image/webp,*/*"
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                url=url, headers=headers, timeout=settings.HTTP_REQUEST_TIMEOUT
+        # Media CDNs far from the server (e.g. Douyin's) sometimes fail the TLS
+        # handshake; fail the connect fast and retry it on a new connection.
+        # The retries are a loop rather than a custom transport so that the
+        # client keeps honoring HTTP(S)_PROXY / NO_PROXY from the environment.
+        # Play URLs (e.g. Douyin's aweme/v1/play) answer with a redirect to the
+        # CDN; without following it the redirect page would be saved as the file.
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(settings.HTTP_REQUEST_TIMEOUT, connect=DOWNLOAD_CONNECT_TIMEOUT),
+            follow_redirects=True,
+        ) as client:
+            for attempt in range(DOWNLOAD_CONNECT_RETRIES + 1):
+                try:
+                    response = await client.get(url=url, headers=headers)
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    if attempt == DOWNLOAD_CONNECT_RETRIES:
+                        raise
+        if isinstance(response.status_code, int) and response.status_code >= 400:
+            raise httpx.HTTPStatusError(
+                f"HTTP {response.status_code} for {url}", request=response.request, response=response
             )
-            # if redirect 302, get the final url
-            if response.status_code == 302 or response.status_code == 301:
-                url = response.headers["Location"]
+        if isinstance(response.url, httpx.URL):
+            url = str(response.url)  # final URL, for the file extension below
         file_data = response.content
         if file_name is None:
             file_format = file_format if file_format else url.split(".")[-1]

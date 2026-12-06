@@ -3,7 +3,7 @@ import os
 import re
 import mimetypes
 from typing import Optional
-from urllib.parse import urlparse, unquote
+from urllib.parse import parse_qs, urlparse, unquote
 
 import httpx
 from bs4 import BeautifulSoup
@@ -68,6 +68,17 @@ def string_to_list(string: str, divider: str = ",") -> list:
     return string.split(divider)
 
 
+def _douyin_modal_to_canonical(url: str) -> str:
+    """douyin.com pages that open a post in a modal (/jingxuan?modal_id=..., /discover,
+    /user/...) -> https://www.douyin.com/video/{id}; other URLs are returned unchanged."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host not in ("douyin.com", "www.douyin.com"):
+        return url
+    modal_id = (parse_qs(parsed.query).get("modal_id") or [""])[0]
+    return f"https://www.douyin.com/video/{modal_id}" if modal_id.isdigit() else url
+
+
 async def get_url_metadata(url: str, ban_list: Optional[list] = None) -> UrlMetadata:
     if not ban_list:
         ban_list = []
@@ -77,6 +88,7 @@ async def get_url_metadata(url: str, ban_list: Optional[list] = None) -> UrlMeta
             url = await bilibili.expand_short_link(url)
         except httpx.HTTPError:
             pass  # keep the short link; it still matches the video patterns
+    url = _douyin_modal_to_canonical(url)
     url_parser = urlparse(url)
     url_main = str(url_parser.hostname) + str(url_parser.path)
     source, content_type = "unknown", "unknown"

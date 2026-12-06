@@ -255,3 +255,26 @@ class TestPrepareForInsertFileId:
 
         assert isinstance(m.media_files[0], DatabaseMediaFile)
         assert m.media_files[0].telegram_file_id == "AgACAgI123"
+
+
+# ---------------------------------------------------------------------------
+# MediaFile.fallback_urls
+# ---------------------------------------------------------------------------
+
+
+class TestMediaFileFallbackUrls:
+    def test_round_trip(self):
+        mf = MediaFile(media_type="image", url="https://a/1.jpg", fallback_urls=["https://b/1.jpg"])
+        data = mf.to_dict()
+        assert data["fallback_urls"] == ["https://b/1.jpg"]
+        assert MediaFile.from_dict(data).fallback_urls == ["https://b/1.jpg"]
+
+    def test_omitted_when_empty_and_bad_entries_dropped(self):
+        assert "fallback_urls" not in MediaFile(media_type="image", url="https://a").to_dict()
+        mf = MediaFile.from_dict({"media_type": "image", "url": "https://a", "fallback_urls": ["", 3, "https://b"]})
+        assert mf.fallback_urls == ["https://b"]
+        assert MediaFile.from_dict({"media_type": "image", "url": "https://a"}).fallback_urls is None
+
+    def test_database_media_file_accepts_it(self):
+        dmf = DatabaseMediaFile(media_type="image", url="https://a", fallback_urls=["https://b"])
+        assert asdict(dmf)["fallback_urls"] == ["https://b"]

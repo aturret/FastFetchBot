@@ -27,9 +27,9 @@ class Metadata(Document):
     author: Optional[str] = None
     author_url: Optional[str] = None
     text: Optional[str] = None
-    text_length: Optional[int] = Field(ge=0)
+    text_length: Optional[int] = Field(default=None, ge=0)
     content: Optional[str] = None
-    content_length: Optional[int] = Field(ge=0)
+    content_length: Optional[int] = Field(default=None, ge=0)
     category: Optional[str] = None
     source: Optional[str] = None
     media_files: Optional[list[DatabaseMediaFile]] = None

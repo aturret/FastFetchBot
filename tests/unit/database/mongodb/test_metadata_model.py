@@ -95,6 +95,13 @@ class TestMetadataModel:
         assert m.title == "Test"
         assert m.version == 2
 
+    def test_length_fields_are_optional(self):
+        """Scraper output has no text_length/content_length; prepare_for_insert fills them."""
+        for name in ("text_length", "content_length"):
+            field = Metadata.model_fields[name]
+            assert not field.is_required()
+            assert field.default is None
+
     def test_from_dict_raises_for_non_dict(self):
         with pytest.raises(AssertionError):
             Metadata.from_dict("not a dict")

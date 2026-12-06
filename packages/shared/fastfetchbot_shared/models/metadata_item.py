@@ -52,6 +52,9 @@ class MediaFile:
     width: Optional[int] = None
     height: Optional[int] = None
     duration: Optional[int] = None
+    # Other URLs for the same file (e.g. mirrors on other CDN hosts), tried in
+    # order when downloading `url` fails.
+    fallback_urls: Optional[List[str]] = None
 
     @staticmethod
     def from_dict(obj: Any) -> "MediaFile":
@@ -63,6 +66,7 @@ class MediaFile:
         width = from_optional_int(obj.get("width"))
         height = from_optional_int(obj.get("height"))
         duration = from_optional_int(obj.get("duration"))
+        fallback_urls = [u for u in obj.get("fallback_urls") or [] if isinstance(u, str) and u]
         return MediaFile(
             media_type,
             url,
@@ -71,6 +75,7 @@ class MediaFile:
             width=width,
             height=height,
             duration=duration,
+            fallback_urls=fallback_urls or None,
         )
 
     def to_dict(self) -> dict:
@@ -89,6 +94,8 @@ class MediaFile:
             result["height"] = height
         if duration is not None:
             result["duration"] = duration
+        if self.fallback_urls:
+            result["fallback_urls"] = list(self.fallback_urls)
         return result
 
 
