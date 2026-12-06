@@ -151,14 +151,21 @@ async def download_file_by_metadata_item(
             headers["Accept"] = "image/avif,image/webp,*/*"
         # Media CDNs far from the server (e.g. Douyin's) sometimes fail the TLS
         # handshake; fail the connect fast and retry it on a new connection.
+        # The retries are a loop rather than a custom transport so that the
+        # client keeps honoring HTTP(S)_PROXY / NO_PROXY from the environment.
         # Play URLs (e.g. Douyin's aweme/v1/play) answer with a redirect to the
         # CDN; without following it the redirect page would be saved as the file.
         async with httpx.AsyncClient(
-            transport=httpx.AsyncHTTPTransport(retries=DOWNLOAD_CONNECT_RETRIES),
             timeout=httpx.Timeout(settings.HTTP_REQUEST_TIMEOUT, connect=DOWNLOAD_CONNECT_TIMEOUT),
             follow_redirects=True,
         ) as client:
-            response = await client.get(url=url, headers=headers)
+            for attempt in range(DOWNLOAD_CONNECT_RETRIES + 1):
+                try:
+                    response = await client.get(url=url, headers=headers)
+                    break
+                except (httpx.ConnectError, httpx.ConnectTimeout):
+                    if attempt == DOWNLOAD_CONNECT_RETRIES:
+                        raise
         if isinstance(response.status_code, int) and response.status_code >= 400:
             raise httpx.HTTPStatusError(
                 f"HTTP {response.status_code} for {url}", request=response.request, response=response

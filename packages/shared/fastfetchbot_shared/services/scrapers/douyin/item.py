@@ -193,11 +193,11 @@ def _video_media(video: dict) -> dict | None:
         ),
         reverse=True,
     )
-    play_addr = _dict(candidates[0].get("play_addr")) if candidates else {}
-    urls = [u for u in play_addr.get("url_list") or [] if isinstance(u, str)]
-    if not urls:
-        play_addr = _dict(video.get("play_addr"))
-        urls = [u for u in play_addr.get("url_list") or [] if isinstance(u, str)]
+    # First ranked rendition with a usable URL; the top-level play_addr is the last resort.
+    for play_addr in [*(_dict(b.get("play_addr")) for b in candidates), _dict(video.get("play_addr"))]:
+        urls = [u for u in play_addr.get("url_list") or [] if isinstance(u, str) and u]
+        if urls:
+            break
     if not urls:
         return None
     duration_ms = _positive_int(video.get("duration"))

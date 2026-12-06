@@ -109,6 +109,30 @@ class TestLinks:
         assert (meta["source"], meta["content_type"]) == ("douyin", "social_media")
 
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("url", [
+        f"https://www.douyin.com/jingxuan?modal_id={AWEME_ID}",
+        f"https://douyin.com/discover?modal_id={AWEME_ID}&from=x",
+        f"https://www.douyin.com/user/abc?modal_id={AWEME_ID}",
+    ])
+    async def test_modal_links_route_to_canonical_post(self, url):
+        from fastfetchbot_shared.utils.parse import get_url_metadata
+
+        meta = (await get_url_metadata(url)).to_dict()
+        assert (meta["source"], meta["content_type"]) == ("douyin", "social_media")
+        assert meta["url"] == f"https://www.douyin.com/video/{AWEME_ID}"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("url", [
+        "https://www.douyin.com/jingxuan",
+        "https://www.douyin.com/jingxuan?modal_id=abc",
+    ])
+    async def test_non_post_douyin_pages_are_not_routed(self, url):
+        from fastfetchbot_shared.utils.parse import get_url_metadata
+
+        assert (await get_url_metadata(url)).to_dict()["source"] == "unknown"
+
+
 # ---------------------------------------------------------------------------
 # Share page
 # ---------------------------------------------------------------------------
@@ -128,6 +152,10 @@ class TestSharePage:
         ("<script>window._ROUTER_DATA = {bad json}</script>", "不是合法的 JSON"),
         ("<script>window._ROUTER_DATA = {\"loaderData\": []}</script>", "数据结构异常"),
         (_share_html(), "作品不存在或不可见"),
+        ("<script>window._ROUTER_DATA = " + json.dumps({"loaderData": {"video_(id)/page": {
+            "videoInfoRes": {"item_list": {"0": {"aweme_id": "1"}}}}}}) + "</script>", "数据结构异常"),
+        ("<script>window._ROUTER_DATA = " + json.dumps({"loaderData": {"video_(id)/page": {
+            "videoInfoRes": {"item_list": [{}]}}}}) + "</script>", "作品不存在或不可见"),
     ])
     def test_errors(self, html, reason):
         with pytest.raises(ScraperError, match=reason):
@@ -197,6 +225,30 @@ class TestSharePage:
             item = await dy_api.fetch_from_share_page(AWEME_ID)
         assert item["desc"] == "图文"
         assert seen == [f"/share/video/{AWEME_ID}/", f"/share/note/{AWEME_ID}/"]
+
+    @pytest.mark.asyncio
+    async def test_transport_error_falls_back_to_note_page(self):
+        def handler(request):
+            if "/share/video/" in request.url.path:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, text=_share_html(IMAGE_ITEM, key="note_(id)/page"))
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(dy_api.httpx, "AsyncClient", lambda **kw: _RealAsyncClient(transport=transport, **kw)):
+            item = await dy_api.fetch_from_share_page(AWEME_ID)
+        assert item["desc"] == "图文"
+
+    @pytest.mark.asyncio
+    async def test_transport_errors_on_both_pages_are_reported(self):
+        def handler(request):
+            if "/share/video/" in request.url.path:
+                raise httpx.ReadTimeout("slow", request=request)
+            raise httpx.ConnectError("refused", request=request)
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(dy_api.httpx, "AsyncClient", lambda **kw: _RealAsyncClient(transport=transport, **kw)):
+            with pytest.raises(ScraperError, match="video: 请求失败 ReadTimeout；note: 请求失败 ConnectError"):
+                await dy_api.fetch_from_share_page(AWEME_ID)
 
     @pytest.mark.asyncio
     async def test_both_pages_fail(self):
@@ -274,6 +326,16 @@ class TestNormalize:
         item = {**VIDEO_ITEM, "video": {**VIDEO_ITEM["video"], "bit_rate": []}}
         [video] = normalize_aweme(item)["media"]
         assert video["url"] == "https://aweme.snssdk.com/aweme/v1/play/?video_id=v0&ratio=720p"
+        assert (video["width"], video["height"]) == (720, 1280)
+
+    def test_skips_ranked_rendition_without_urls(self):
+        streams = [
+            {"is_bytevc1": 0, "bit_rate": 9, "play_addr": {"url_list": [], "width": 1080, "height": 1920}},
+            *VIDEO_ITEM["video"]["bit_rate"][:2],
+        ]
+        item = {**VIDEO_ITEM, "video": {**VIDEO_ITEM["video"], "bit_rate": streams}}
+        [video] = normalize_aweme(item)["media"]
+        assert video["url"] == "https://h264/720.mp4"
         assert (video["width"], video["height"]) == (720, 1280)
 
     def test_only_h265_streams_are_still_used(self):
@@ -382,8 +444,11 @@ class TestDouyinItem:
 
     @pytest.mark.asyncio
     async def test_share_page_failure_without_cookie(self):
+        from fastfetchbot_shared.services.scrapers.config import settings
+
         p1, p2, p3 = _patches(share=AsyncMock(side_effect=ScraperError("作品不存在或不可见")))
-        with p1, p2, p3 as web:
+        # cookie=None falls back to settings.DOUYIN_COOKIE; pin it so a configured env can't leak in.
+        with p1, p2, p3 as web, patch.object(settings, "DOUYIN_COOKIE", None):
             with pytest.raises(ScraperError, match="抖音作品获取失败：作品不存在或不可见"):
                 await Douyin(url="u", cookie=None).get_item()
         web.assert_not_called()

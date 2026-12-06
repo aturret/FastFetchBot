@@ -103,7 +103,8 @@ async def fetch_from_share_page(aweme_id: str) -> dict:
                 try:
                     resp = await client.get(SHARE_PAGE.format(kind=kind, aweme_id=aweme_id))
                 except httpx.HTTPError as e:
-                    raise ScraperError(f"抖音分享页请求失败：{type(e).__name__}") from e
+                    errors.append(f"{kind}: 请求失败 {type(e).__name__}")
+                    continue
                 if not resp.is_success:
                     errors.append(f"{kind}: HTTP {resp.status_code}")
                     continue
@@ -116,7 +117,7 @@ async def fetch_from_share_page(aweme_id: str) -> dict:
                     errors.append(f"{kind}: {e}")
             if not retry:
                 break
-    raise ScraperError("抖音分享页解析失败：" + "；".join(errors))
+    raise ScraperError("抖音分享页获取失败：" + "；".join(errors))
 
 
 def parse_share_page(html: str) -> dict:
@@ -136,7 +137,9 @@ def parse_share_page(html: str) -> dict:
         if not isinstance(info, dict):
             continue
         items = info.get("item_list") or []
-        if items and isinstance(items[0], dict):
+        if not isinstance(items, list):
+            raise ScraperError("作品数据结构异常")
+        if items and isinstance(items[0], dict) and items[0]:
             return items[0]
         raise ScraperError(_filter_reason(info.get("filter_list")) or "作品不存在或不可见")
     if pages:
