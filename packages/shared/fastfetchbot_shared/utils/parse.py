@@ -26,6 +26,20 @@ def get_html_text_length(html: str) -> int:
     return len(text)
 
 
+_HASHTAG_RE = re.compile(r"[#＃]")  # ASCII and full-width hash
+
+
+def extract_title_line(text: str, limit: int) -> str:
+    """Title from a post description: the first line that is non-empty once
+    hashtags are dropped, cut before its first `#`/`＃`, stripped, then
+    truncated to `limit` characters with "…". Returns "" if no line qualifies."""
+    for line in text.split("\n"):
+        title = _HASHTAG_RE.split(line, 1)[0].strip()
+        if title:
+            return title[:limit] + ("…" if len(title) > limit else "")
+    return ""
+
+
 def format_telegram_short_text(soup: BeautifulSoup) -> BeautifulSoup:
     decompose_list = ["br"]
     unwrap_list = ["span", "div", "blockquote", "h2", "ol", "ul"]

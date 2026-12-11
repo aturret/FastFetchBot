@@ -8,7 +8,7 @@ from fastfetchbot_shared.exceptions import ScraperError
 from fastfetchbot_shared.models.metadata_item import MediaFile, MessageType, MetadataItem
 from fastfetchbot_shared.services.scrapers.config import JINJA2_ENV, settings
 from fastfetchbot_shared.utils.logger import logger
-from fastfetchbot_shared.utils.parse import get_html_text_length
+from fastfetchbot_shared.utils.parse import extract_title_line, get_html_text_length
 from .api import fetch_from_share_page, fetch_from_web_api, resolve_aweme_id
 
 short_text_template = JINJA2_ENV.get_template("douyin_short_text.jinja2")
@@ -69,8 +69,7 @@ class Douyin(MetadataItem):
         self.share_count, self.collect_count = post["stats"]["share"], post["stats"]["collect"]
 
         desc = post["desc"]
-        first_line = next((line.strip() for line in desc.split("\n") if line.strip()), "")
-        title = first_line[:TITLE_LIMIT] + ("…" if len(first_line) > TITLE_LIMIT else "")
+        title = extract_title_line(desc, TITLE_LIMIT)
         self.title = title or (f"{self.author}的抖音作品" if self.author else "抖音作品")
         # A one-line description is already the title; don't repeat it.
         self.raw_content = "" if desc == self.title else desc

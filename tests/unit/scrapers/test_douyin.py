@@ -430,6 +430,7 @@ class TestDouyinItem:
         for field in ("text", "content"):
             assert "<b>标题</b>" not in result[field] and "<i>" not in result[field]
         assert "第一行 &lt;b&gt;标题&lt;/b&gt;" in result["text"]
+        assert "作者&lt;i&gt;</a>\n第一行 &lt;b&gt;" in result["text"]  # description starts on a new line
         assert "点赞：10 评论：2 分享：3 收藏：4" in result["content"]
 
     @pytest.mark.asyncio
@@ -468,6 +469,16 @@ class TestDouyinItem:
         with p1, p2, p3:
             with pytest.raises(ScraperError, match="分享页：A；网页接口：B"):
                 await Douyin(url="u", cookie=COOKIE).get_item()
+
+    @pytest.mark.asyncio
+    async def test_hashtags_are_dropped_from_title(self):
+        item = {**VIDEO_ITEM, "desc": "今天去爬山 #旅行 #vlog"}
+        p1, p2, p3 = _patches(share=AsyncMock(return_value=item))
+        with p1, p2, p3:
+            result = await Douyin(url="u", cookie=None).get_item()
+        assert result["title"] == "今天去爬山"
+        assert "今天去爬山 #旅行 #vlog" in result["text"]  # hashtags kept in the body
+        assert "<p>今天去爬山 #旅行 #vlog</p>" in result["content"]
 
     @pytest.mark.asyncio
     async def test_no_media(self):

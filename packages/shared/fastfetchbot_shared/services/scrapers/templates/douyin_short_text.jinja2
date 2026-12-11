@@ -1,4 +1,6 @@
 <b><a href="{{ data.url | e }}">{{ data.title | e }}</a></b>{% if data.author %} - <a href="{{ data.author_url | e }}">{{ data.author | e }}</a>{% endif %}
+{# trim_blocks eats the newline after a block tag; the blank line below is the separator #}
 {% if data.raw_content %}
+
 {{ data.raw_content | e }}
 {% endif %}
