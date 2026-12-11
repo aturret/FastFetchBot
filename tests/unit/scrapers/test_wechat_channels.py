@@ -208,6 +208,7 @@ class TestWechatChannelsItem:
         for field in ("text", "content"):
             assert "<b>标题</b>" not in result[field] and "<i>" not in result[field]
         assert "第一行 &lt;b&gt;标题&lt;/b&gt;" in result["text"]
+        assert " - 作者&lt;i&gt;\n第一行 &lt;b&gt;" in result["text"]  # description starts on a new line
         assert 'src="https://video/a.mp4?x=1&amp;y=2"' in result["content"]
         assert '<img src="https://cover/c.jpg"' in result["content"]
 
@@ -237,6 +238,7 @@ class TestWechatChannelsItem:
         with patch(FETCH_PATCH, AsyncMock(return_value=ChannelsVideo(desc, "作者", "https://v", None))):
             result = await WechatChannels(url=SHARE, cookie=COOKIE).get_item()
         assert result["title"] == "梦里能找到小美"
+        assert result["text"].endswith(f" - 作者\n{desc}\n")
         assert result["text"].count(desc) == 1
         assert result["content"].count(desc) == 1  # body paragraph
 

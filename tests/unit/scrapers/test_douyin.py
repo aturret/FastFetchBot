@@ -430,6 +430,7 @@ class TestDouyinItem:
         for field in ("text", "content"):
             assert "<b>标题</b>" not in result[field] and "<i>" not in result[field]
         assert "第一行 &lt;b&gt;标题&lt;/b&gt;" in result["text"]
+        assert "作者&lt;i&gt;</a>\n第一行 &lt;b&gt;" in result["text"]  # description starts on a new line
         assert "点赞：10 评论：2 分享：3 收藏：4" in result["content"]
 
     @pytest.mark.asyncio
