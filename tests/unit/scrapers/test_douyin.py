@@ -470,6 +470,16 @@ class TestDouyinItem:
                 await Douyin(url="u", cookie=COOKIE).get_item()
 
     @pytest.mark.asyncio
+    async def test_hashtags_are_dropped_from_title(self):
+        item = {**VIDEO_ITEM, "desc": "今天去爬山 #旅行 #vlog"}
+        p1, p2, p3 = _patches(share=AsyncMock(return_value=item))
+        with p1, p2, p3:
+            result = await Douyin(url="u", cookie=None).get_item()
+        assert result["title"] == "今天去爬山"
+        assert "今天去爬山 #旅行 #vlog" in result["text"]  # hashtags kept in the body
+        assert "<p>今天去爬山 #旅行 #vlog</p>" in result["content"]
+
+    @pytest.mark.asyncio
     async def test_no_media(self):
         p1, p2, p3 = _patches(share=AsyncMock(return_value={"aweme_id": AWEME_ID, "desc": "x"}))
         with p1, p2, p3:

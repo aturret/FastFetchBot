@@ -223,13 +223,22 @@ class TestWechatChannelsItem:
 
     @pytest.mark.asyncio
     async def test_one_line_description_is_not_repeated(self):
-        desc = "梦里能找到小美#话题#情感"
+        desc = "梦里能找到小美"
         with patch(FETCH_PATCH, AsyncMock(return_value=ChannelsVideo(desc, "作者", "https://v", None))):
             result = await WechatChannels(url=SHARE, cookie=COOKIE).get_item()
         assert result["title"] == desc
         assert result["text"].count(desc) == 1
         assert result["text"].endswith("</a></b> - 作者")
         assert result["content"].count(desc) == 1  # only the <h2> title
+
+    @pytest.mark.asyncio
+    async def test_hashtags_are_dropped_from_title_but_kept_in_body(self):
+        desc = "梦里能找到小美 #话题#情感"
+        with patch(FETCH_PATCH, AsyncMock(return_value=ChannelsVideo(desc, "作者", "https://v", None))):
+            result = await WechatChannels(url=SHARE, cookie=COOKIE).get_item()
+        assert result["title"] == "梦里能找到小美"
+        assert result["text"].count(desc) == 1
+        assert result["content"].count(desc) == 1  # body paragraph
 
     @pytest.mark.asyncio
     async def test_truncated_title_keeps_full_description(self):

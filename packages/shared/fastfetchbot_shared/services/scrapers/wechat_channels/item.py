@@ -6,7 +6,7 @@ from typing import Any
 from fastfetchbot_shared.exceptions import ScraperError
 from fastfetchbot_shared.models.metadata_item import MediaFile, MessageType, MetadataItem
 from fastfetchbot_shared.services.scrapers.config import JINJA2_ENV, settings
-from fastfetchbot_shared.utils.parse import get_html_text_length
+from fastfetchbot_shared.utils.parse import extract_title_line, get_html_text_length
 from .api import fetch_channels_video
 
 short_text_template = JINJA2_ENV.get_template("wechat_channels_short_text.jinja2")
@@ -43,10 +43,8 @@ class WechatChannels(MetadataItem):
     def _process(self, video) -> None:
         description = video.description.strip()
         self.author = video.author
-        first_line = next((line.strip() for line in description.split("\n") if line.strip()), "")
-        if len(first_line) > TITLE_LIMIT:
-            first_line = first_line[:TITLE_LIMIT] + "…"
-        self.title = first_line or (f"{video.author}的视频号" if video.author else "微信视频号")
+        title = extract_title_line(description, TITLE_LIMIT)
+        self.title = title or (f"{video.author}的视频号" if video.author else "微信视频号")
         # A one-line description is already the title; don't repeat it as the body.
         if description == self.title:
             description = ""
