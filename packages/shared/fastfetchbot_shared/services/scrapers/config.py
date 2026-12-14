@@ -70,8 +70,12 @@ class ScrapersSettings(BaseSettings):
     REDDIT_PASSWORD: Optional[str] = None
     REDDIT_USERNAME: Optional[str] = None
 
-    # OpenAI
+    # OpenAI (legacy; LLM calls are configured in fastfetchbot_shared.services.llm.config)
     OPENAI_API_KEY: Optional[str] = None
+
+    # Generated/truncated titles for posts without one, counted in CJK characters
+    # (CJK counts 2 display columns, Latin 1, so 20 ≈ 20 汉字 or 40 Latin characters)
+    TITLE_MAX_CHARS: int = 20
 
     # General webpage scraping
     GENERAL_SCRAPING_ON: bool = False

@@ -4,10 +4,8 @@ from typing import Optional
 from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup, Doctype
-from openai import AsyncOpenAI
-from openai.types.chat import ChatCompletionSystemMessageParam, ChatCompletionUserMessageParam
-
-from fastfetchbot_shared.services.scrapers.config import settings
+from fastfetchbot_shared.exceptions import ExternalServiceError
+from fastfetchbot_shared.services import llm
 from fastfetchbot_shared.models.metadata_item import MediaFile, MessageType
 from fastfetchbot_shared.services.scrapers.scraper import Scraper, DataProcessor
 from fastfetchbot_shared.services.scrapers.general import GeneralItem
@@ -19,7 +17,8 @@ from fastfetchbot_shared.utils.logger import logger
 
 GENERAL_TEXT_LIMIT = 800
 
-DEFAULT_OPENAI_MODEL = "gpt-5-nano"
+LLM_ARTICLE_TIMEOUT = 120  # seconds; full-article extraction is a long completion
+LLM_ARTICLE_INPUT_LIMIT = 50000  # characters of HTML sent to the LLM
 
 # System prompt for LLM to extract article content
 ARTICLE_EXTRACTION_PROMPT = """You are an expert content extractor. Your task is to extract the main article content from the provided HTML.
@@ -174,39 +173,24 @@ class BaseGeneralDataProcessor(DataProcessor):
         if not html_content:
             return html_content
 
-        if not settings.OPENAI_API_KEY:
-            logger.warning("OPENAI_API_KEY not configured, skipping LLM parsing")
+        if not llm.is_configured():
+            logger.warning("LLM not configured, skipping LLM parsing")
             return html_content
 
         try:
-            client = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-
-            # Truncate content if too long to avoid token limits
-            max_content_length = 50000
-            truncated_content = html_content[:max_content_length] if len(html_content) > max_content_length else html_content
-
-            response = await client.chat.completions.create(
-                model=DEFAULT_OPENAI_MODEL,
-                messages=[
-                    ChatCompletionSystemMessageParam(role="system", content=ARTICLE_EXTRACTION_PROMPT),
-                    ChatCompletionUserMessageParam(role="user", content=f"Extract the main article content from this HTML:\n\n{truncated_content}")
-                ],
-                temperature=0.1,
-                max_completion_tokens=10000,
+            extracted_content = await llm.complete(
+                ARTICLE_EXTRACTION_PROMPT,
+                "Extract the main article content from this HTML:\n\n"
+                + html_content[:LLM_ARTICLE_INPUT_LIMIT],
+                max_tokens=10000,
+                timeout=LLM_ARTICLE_TIMEOUT,
             )
-
-            extracted_content = response.choices[0].message.content
-
-            if extracted_content:
-                logger.info("Successfully extracted article content using LLM")
-                return extracted_content.strip()
-            else:
-                logger.warning("LLM returned empty content, using original HTML")
-                return html_content
-
-        except Exception as e:
-            logger.error(f"Failed to parse article body with LLM: {e}")
+        except ExternalServiceError as e:
+            logger.error(f"Failed to parse article body with LLM, using original HTML: {e}")
             return html_content
+
+        logger.info("Successfully extracted article content using LLM")
+        return extracted_content
 
 
 class BaseGeneralScraper(Scraper):

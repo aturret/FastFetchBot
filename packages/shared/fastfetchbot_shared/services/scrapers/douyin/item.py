@@ -8,14 +8,14 @@ from fastfetchbot_shared.exceptions import ScraperError
 from fastfetchbot_shared.models.metadata_item import MediaFile, MessageType, MetadataItem
 from fastfetchbot_shared.services.scrapers.config import JINJA2_ENV, settings
 from fastfetchbot_shared.utils.logger import logger
-from fastfetchbot_shared.utils.parse import extract_title_line, get_html_text_length
+from fastfetchbot_shared.services.scrapers.title import resolve_title
+from fastfetchbot_shared.utils.parse import get_html_text_length
 from .api import fetch_from_share_page, fetch_from_web_api, resolve_aweme_id
 
 short_text_template = JINJA2_ENV.get_template("douyin_short_text.jinja2")
 content_template = JINJA2_ENV.get_template("douyin_content.jinja2")
 
 SHORT_TEXT_LIMIT = 500
-TITLE_LIMIT = 30
 
 
 class Douyin(MetadataItem):
@@ -41,7 +41,7 @@ class Douyin(MetadataItem):
     async def get_item(self) -> dict:
         aweme_id = await resolve_aweme_id(self.url)
         item = await self._fetch(aweme_id)
-        self._process(normalize_aweme(item), aweme_id)
+        await self._process(normalize_aweme(item), aweme_id)
         return self.to_dict()
 
     async def _fetch(self, aweme_id: str) -> dict:
@@ -59,7 +59,7 @@ class Douyin(MetadataItem):
                     f"抖音作品获取失败：分享页：{share_error}；网页接口：{web_error}"
                 ) from web_error
 
-    def _process(self, post: dict, aweme_id: str) -> None:
+    async def _process(self, post: dict, aweme_id: str) -> None:
         self.id = post["id"] or aweme_id
         self.url = f"https://www.douyin.com/{'note' if post['is_image_post'] else 'video'}/{self.id}"
         self.author = post["author"]
@@ -69,8 +69,9 @@ class Douyin(MetadataItem):
         self.share_count, self.collect_count = post["stats"]["share"], post["stats"]["collect"]
 
         desc = post["desc"]
-        title = extract_title_line(desc, TITLE_LIMIT)
-        self.title = title or (f"{self.author}的抖音作品" if self.author else "抖音作品")
+        self.title = await resolve_title(
+            None, desc, fallback=f"{self.author}的抖音作品" if self.author else "抖音作品"
+        )
         # A one-line description is already the title; don't repeat it.
         self.raw_content = "" if desc == self.title else desc
 

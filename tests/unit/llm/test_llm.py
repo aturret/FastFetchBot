@@ -1,0 +1,161 @@
+"""Tests for the provider-agnostic LLM module (fastfetchbot_shared.services.llm)."""
+
+import asyncio
+import sys
+import types
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from fastfetchbot_shared.exceptions import ExternalServiceError
+from fastfetchbot_shared.services import llm
+from fastfetchbot_shared.services.llm import config as llm_config
+from fastfetchbot_shared.services.llm import providers
+
+
+@pytest.fixture
+def llm_settings(monkeypatch):
+    def _set(**values):
+        for key, value in values.items():
+            monkeypatch.setattr(llm_config.settings, key, value)
+
+    _set(LLM_PROVIDER="openai", LLM_MODEL=None, LLM_BASE_URL=None, LLM_TIMEOUT=8.0)
+    return _set
+
+
+class TestConfiguration:
+    def test_unconfigured_by_default(self, llm_settings):
+        assert llm.is_configured() is False
+
+    def test_openai_with_llm_key_uses_default_model(self, llm_settings):
+        llm_settings(LLM_API_KEY="sk-llm")
+        assert llm.is_configured() is True
+        assert llm_config.settings.model == "gpt-5-nano"
+
+    def test_openai_falls_back_to_legacy_key(self, llm_settings):
+        llm_settings(OPENAI_API_KEY="sk-legacy")
+        assert llm.is_configured() is True
+        assert llm_config.settings.api_key == "sk-legacy"
+
+    def test_gemini_ignores_openai_key(self, llm_settings):
+        llm_settings(LLM_PROVIDER="gemini", OPENAI_API_KEY="sk-legacy", LLM_MODEL="gemini-x")
+        assert llm.is_configured() is False
+
+    def test_gemini_requires_model(self, llm_settings):
+        llm_settings(LLM_PROVIDER="gemini", LLM_API_KEY="g-key")
+        assert llm.is_configured() is False
+        llm_settings(LLM_MODEL="gemini-x")
+        assert llm.is_configured() is True
+
+    def test_unknown_provider(self, llm_settings):
+        llm_settings(LLM_PROVIDER="anthropic", LLM_API_KEY="k", LLM_MODEL="m")
+        assert llm.is_configured() is False
+
+    def test_provider_is_case_insensitive(self, llm_settings):
+        llm_settings(LLM_PROVIDER=" Gemini ", LLM_API_KEY="k", LLM_MODEL="m")
+        assert llm.is_configured() is True
+
+
+class TestComplete:
+    @pytest.mark.asyncio
+    async def test_not_configured_raises(self, llm_settings):
+        with pytest.raises(ExternalServiceError, match="not configured"):
+            await llm.complete("sys", "user")
+
+    @pytest.mark.asyncio
+    async def test_dispatches_to_provider_and_strips(self, llm_settings):
+        llm_settings(LLM_API_KEY="sk", LLM_BASE_URL="https://example.com/v1")
+        fake = AsyncMock(return_value="  answer  ")
+        with patch.dict(providers.PROVIDERS, {"openai": fake}):
+            assert await llm.complete("sys", "user", max_tokens=50) == "answer"
+        fake.assert_awaited_once_with(
+            api_key="sk", model="gpt-5-nano", base_url="https://example.com/v1",
+            system="sys", user="user", max_tokens=50,
+        )
+
+    @pytest.mark.asyncio
+    async def test_provider_error_wrapped(self, llm_settings):
+        llm_settings(LLM_API_KEY="sk")
+        with patch.dict(providers.PROVIDERS, {"openai": AsyncMock(side_effect=RuntimeError("boom"))}):
+            with pytest.raises(ExternalServiceError, match="boom") as exc:
+                await llm.complete("sys", "user")
+        assert isinstance(exc.value.__cause__, RuntimeError)
+
+    @pytest.mark.asyncio
+    async def test_timeout(self, llm_settings):
+        llm_settings(LLM_API_KEY="sk")
+
+        async def slow(**_):
+            await asyncio.sleep(1)
+            return "late"
+
+        with patch.dict(providers.PROVIDERS, {"openai": slow}):
+            with pytest.raises(ExternalServiceError, match="timed out"):
+                await llm.complete("sys", "user", timeout=0.01)
+
+    @pytest.mark.asyncio
+    async def test_empty_answer(self, llm_settings):
+        llm_settings(LLM_API_KEY="sk")
+        with patch.dict(providers.PROVIDERS, {"openai": AsyncMock(return_value="  ")}):
+            with pytest.raises(ExternalServiceError, match="empty"):
+                await llm.complete("sys", "user")
+
+
+class TestOpenAIProvider:
+    @pytest.mark.asyncio
+    async def test_request_and_response(self):
+        client = MagicMock()
+        choice = MagicMock()
+        choice.message.content = "hi"
+        client.chat.completions.create = AsyncMock(return_value=MagicMock(choices=[choice]))
+        with patch("openai.AsyncOpenAI", return_value=client) as cls:
+            result = await providers.openai_complete(
+                api_key="sk", model="m", base_url=None, system="s", user="u", max_tokens=10
+            )
+        assert result == "hi"
+        cls.assert_called_once_with(api_key="sk", base_url=None)
+        kwargs = client.chat.completions.create.await_args.kwargs
+        assert kwargs["model"] == "m"
+        assert kwargs["max_completion_tokens"] == 10
+        assert kwargs["messages"] == [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "u"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_none_content_is_empty(self):
+        client = MagicMock()
+        choice = MagicMock()
+        choice.message.content = None
+        client.chat.completions.create = AsyncMock(return_value=MagicMock(choices=[choice]))
+        with patch("openai.AsyncOpenAI", return_value=client):
+            assert await providers.openai_complete(
+                api_key="sk", model="m", base_url=None, system="s", user="u", max_tokens=10
+            ) == ""
+
+
+class TestGeminiProvider:
+    @pytest.mark.asyncio
+    async def test_request_and_response(self):
+        client = MagicMock()
+        client.aio.models.generate_content = AsyncMock(return_value=MagicMock(text="gem"))
+        with patch("google.genai.Client", return_value=client) as cls:
+            result = await providers.gemini_complete(
+                api_key="g", model="gemini-x", base_url=None, system="s", user="u", max_tokens=10
+            )
+        assert result == "gem"
+        cls.assert_called_once_with(api_key="g")
+        kwargs = client.aio.models.generate_content.await_args.kwargs
+        assert kwargs["model"] == "gemini-x"
+        assert kwargs["contents"] == "u"
+        assert kwargs["config"].system_instruction == "s"
+        assert kwargs["config"].max_output_tokens == 10
+
+    @pytest.mark.asyncio
+    async def test_none_text_is_empty(self):
+        client = MagicMock()
+        client.aio.models.generate_content = AsyncMock(return_value=MagicMock(text=None))
+        with patch("google.genai.Client", return_value=client):
+            assert await providers.gemini_complete(
+                api_key="g", model="m", base_url=None, system="s", user="u", max_tokens=10
+            ) == ""

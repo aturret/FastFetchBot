@@ -32,6 +32,15 @@ def sample_metadata_item_dict():
 
 
 @pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Keep unit tests offline: no LLM is configured unless a test sets one up."""
+    from fastfetchbot_shared.services.llm import config as llm_config
+
+    monkeypatch.setattr(llm_config.settings, "LLM_API_KEY", None)
+    monkeypatch.setattr(llm_config.settings, "OPENAI_API_KEY", None)
+
+
+@pytest.fixture(autouse=True)
 def reset_scraper_manager():
     """Reset ScraperManager class-level state after each test."""
     yield

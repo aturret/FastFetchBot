@@ -18,9 +18,13 @@ class TestConstants:
         from fastfetchbot_shared.services.scrapers.general.base import GENERAL_TEXT_LIMIT
         assert GENERAL_TEXT_LIMIT == 800
 
-    def test_default_openai_model(self):
-        from fastfetchbot_shared.services.scrapers.general.base import DEFAULT_OPENAI_MODEL
-        assert DEFAULT_OPENAI_MODEL == "gpt-5-nano"
+    def test_llm_article_limits(self):
+        from fastfetchbot_shared.services.scrapers.general.base import (
+            LLM_ARTICLE_INPUT_LIMIT,
+            LLM_ARTICLE_TIMEOUT,
+        )
+        assert LLM_ARTICLE_INPUT_LIMIT == 50000
+        assert LLM_ARTICLE_TIMEOUT == 120
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +378,9 @@ class TestSanitizeHtml:
 # ---------------------------------------------------------------------------
 
 
+LLM_PATCH = "fastfetchbot_shared.services.scrapers.general.base.llm"
+
+
 class TestParsingArticleBodyByLlm:
     @pytest.mark.asyncio
     async def test_empty_input(self):
@@ -388,86 +395,59 @@ class TestParsingArticleBodyByLlm:
         assert result is None
 
     @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.scrapers.config.settings.OPENAI_API_KEY", None)
-    async def test_no_api_key(self):
+    async def test_llm_not_configured(self):
+        # conftest leaves the LLM unconfigured
         from fastfetchbot_shared.services.scrapers.general.base import BaseGeneralDataProcessor
         result = await BaseGeneralDataProcessor.parsing_article_body_by_llm("<p>html</p>")
         assert result == "<p>html</p>"
 
     @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.scrapers.config.settings.OPENAI_API_KEY", "sk-test")
-    @patch("fastfetchbot_shared.services.scrapers.general.base.AsyncOpenAI")
-    async def test_success(self, mock_openai_cls):
-        from fastfetchbot_shared.services.scrapers.general.base import BaseGeneralDataProcessor
-        mock_client = AsyncMock()
-        mock_openai_cls.return_value = mock_client
-        mock_choice = MagicMock()
-        mock_choice.message.content = "  <p>extracted</p>  "
-        mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
+    @patch(LLM_PATCH)
+    async def test_success(self, mock_llm):
+        from fastfetchbot_shared.services.scrapers.general.base import (
+            ARTICLE_EXTRACTION_PROMPT,
+            BaseGeneralDataProcessor,
+        )
+        mock_llm.is_configured.return_value = True
+        mock_llm.complete = AsyncMock(return_value="<p>extracted</p>")
 
         result = await BaseGeneralDataProcessor.parsing_article_body_by_llm("<p>raw</p>")
         assert result == "<p>extracted</p>"
-        mock_openai_cls.assert_called_once_with(api_key="sk-test")
+        args, kwargs = mock_llm.complete.await_args
+        assert args[0] == ARTICLE_EXTRACTION_PROMPT
+        assert "<p>raw</p>" in args[1]
+        assert kwargs == {"max_tokens": 10000, "timeout": 120}
 
     @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.scrapers.config.settings.OPENAI_API_KEY", "sk-test")
-    @patch("fastfetchbot_shared.services.scrapers.general.base.AsyncOpenAI")
-    async def test_empty_response(self, mock_openai_cls):
+    @patch(LLM_PATCH)
+    async def test_llm_error_returns_original(self, mock_llm):
+        from fastfetchbot_shared.exceptions import ExternalServiceError
         from fastfetchbot_shared.services.scrapers.general.base import BaseGeneralDataProcessor
-        mock_client = AsyncMock()
-        mock_openai_cls.return_value = mock_client
-        mock_choice = MagicMock()
-        mock_choice.message.content = None
-        mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
+        mock_llm.is_configured.return_value = True
+        mock_llm.complete = AsyncMock(side_effect=ExternalServiceError("boom"))
 
         result = await BaseGeneralDataProcessor.parsing_article_body_by_llm("<p>raw</p>")
         assert result == "<p>raw</p>"
 
     @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.scrapers.config.settings.OPENAI_API_KEY", "sk-test")
-    @patch("fastfetchbot_shared.services.scrapers.general.base.AsyncOpenAI")
-    async def test_exception(self, mock_openai_cls):
+    @patch(LLM_PATCH)
+    async def test_truncates_long_content(self, mock_llm):
         from fastfetchbot_shared.services.scrapers.general.base import BaseGeneralDataProcessor
-        mock_client = AsyncMock()
-        mock_openai_cls.return_value = mock_client
-        mock_client.chat.completions.create.side_effect = RuntimeError("boom")
+        mock_llm.is_configured.return_value = True
+        mock_llm.complete = AsyncMock(return_value="<p>ok</p>")
 
-        result = await BaseGeneralDataProcessor.parsing_article_body_by_llm("<p>raw</p>")
-        assert result == "<p>raw</p>"
-
-    @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.scrapers.config.settings.OPENAI_API_KEY", "sk-test")
-    @patch("fastfetchbot_shared.services.scrapers.general.base.AsyncOpenAI")
-    async def test_truncates_long_content(self, mock_openai_cls):
-        from fastfetchbot_shared.services.scrapers.general.base import BaseGeneralDataProcessor
-        mock_client = AsyncMock()
-        mock_openai_cls.return_value = mock_client
-        mock_choice = MagicMock()
-        mock_choice.message.content = "<p>ok</p>"
-        mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
-
-        long_html = "x" * 60000
-        result = await BaseGeneralDataProcessor.parsing_article_body_by_llm(long_html)
+        result = await BaseGeneralDataProcessor.parsing_article_body_by_llm("x" * 60000)
         assert result == "<p>ok</p>"
-        # Verify the content sent to OpenAI was truncated
-        call_args = mock_client.chat.completions.create.call_args
-        user_msg = call_args.kwargs["messages"][1]["content"]
-        # The user message includes the prefix + truncated content
-        assert len(user_msg) < 60000 + 200
+        user_msg = mock_llm.complete.await_args.args[1]
+        assert user_msg.endswith("\n\n" + "x" * 50000)
 
     @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.scrapers.config.settings.OPENAI_API_KEY", "sk-test")
-    @patch("fastfetchbot_shared.services.scrapers.general.base.AsyncOpenAI")
-    async def test_short_content_not_truncated(self, mock_openai_cls):
+    @patch(LLM_PATCH)
+    async def test_short_content_not_truncated(self, mock_llm):
         from fastfetchbot_shared.services.scrapers.general.base import BaseGeneralDataProcessor
-        mock_client = AsyncMock()
-        mock_openai_cls.return_value = mock_client
-        mock_choice = MagicMock()
-        mock_choice.message.content = "<p>ok</p>"
-        mock_client.chat.completions.create.return_value = MagicMock(choices=[mock_choice])
+        mock_llm.is_configured.return_value = True
+        mock_llm.complete = AsyncMock(return_value="<p>ok</p>")
 
-        short_html = "<p>short</p>"
-        await BaseGeneralDataProcessor.parsing_article_body_by_llm(short_html)
-        call_args = mock_client.chat.completions.create.call_args
-        user_msg = call_args.kwargs["messages"][1]["content"]
-        assert short_html in user_msg
+        await BaseGeneralDataProcessor.parsing_article_body_by_llm("<p>short</p>")
+        assert "<p>short</p>" in mock_llm.complete.await_args.args[1]
+

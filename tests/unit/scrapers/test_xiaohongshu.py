@@ -398,11 +398,12 @@ class TestNormalizeNote:
         result = adapter._normalize_note(note)
         assert result["video_urls"] == ["http://sns-video-bd.xhscdn.com/vk1"]
 
-    def test_missing_title_uses_desc(self):
+    def test_missing_title_stays_empty(self):
+        # Untitled notes get a title later, in Xiaohongshu._process_xiaohongshu_note
         adapter = self._make_adapter()
         note = self._make_note(title="")
         result = adapter._normalize_note(note)
-        assert result["title"] == "Test desc"
+        assert result["title"] == ""
 
     def test_none_user(self):
         adapter = self._make_adapter()
@@ -1415,7 +1416,7 @@ class TestXiaohongshuGetItem:
         assert len(video_files) == 1
 
     @pytest.mark.asyncio
-    async def test_no_title_uses_author_fallback(self, mock_jinja2_env):
+    async def test_no_title_uses_short_desc(self, mock_jinja2_env):
         from fastfetchbot_shared.services.scrapers.xiaohongshu import Xiaohongshu
 
         xhs = Xiaohongshu(url="https://www.xiaohongshu.com/explore/n3", data=None)
@@ -1448,7 +1449,7 @@ class TestXiaohongshuGetItem:
         ):
             await xhs.get_item()
 
-        assert xhs.title == "Author\u7684\u5c0f\u7ea2\u4e66\u7b14\u8bb0"
+        assert xhs.title == "desc"
 
     @pytest.mark.asyncio
     async def test_no_title_no_author(self, mock_jinja2_env):
@@ -1484,8 +1485,49 @@ class TestXiaohongshuGetItem:
         ):
             await xhs.get_item()
 
-        # title stays empty/falsy, fallback condition is not met since author is also falsy
-        assert not xhs.title
+        assert xhs.title == "小红书笔记"
+
+    async def _get_untitled(self, desc: str, nickname: str = "Author"):
+        from fastfetchbot_shared.services.scrapers.xiaohongshu import Xiaohongshu
+
+        xhs = Xiaohongshu(url="https://www.xiaohongshu.com/explore/n5", data=None)
+        note = {
+            "note_id": "n5", "title": "", "desc": desc,
+            "user": {"user_id": "u1", "nickname": nickname, "avatar": ""},
+            "time": 0, "last_update_time": 0, "image_list": [], "video_urls": [],
+        }
+        mock_adapter = AsyncMock()
+        mock_adapter.fetch_post = AsyncMock(return_value={
+            "note": note, "url": "https://www.xiaohongshu.com/explore/n5",
+        })
+        mock_adapter.__aenter__ = AsyncMock(return_value=mock_adapter)
+        mock_adapter.__aexit__ = AsyncMock(return_value=None)
+        with patch(
+            "fastfetchbot_shared.services.scrapers.xiaohongshu.XhsSinglePostAdapter",
+            return_value=mock_adapter,
+        ):
+            await xhs.get_item()
+        return xhs
+
+    @pytest.mark.asyncio
+    async def test_no_title_no_desc_uses_author_fallback(self, mock_jinja2_env):
+        xhs = await self._get_untitled("#话题[话题]#")
+        assert xhs.title == "Author的小红书笔记"
+
+    @pytest.mark.asyncio
+    async def test_no_title_long_desc_truncated_without_llm(self, mock_jinja2_env):
+        xhs = await self._get_untitled("长" * 100)
+        assert xhs.title == "长" * 19 + "…"
+        assert "长" * 100 in xhs.raw_content  # body keeps the full text
+
+    @pytest.mark.asyncio
+    async def test_no_title_long_desc_uses_llm(self, mock_jinja2_env):
+        from fastfetchbot_shared.services.scrapers import title as title_mod
+
+        with patch.object(title_mod.llm, "is_configured", return_value=True), \
+                patch.object(title_mod.llm, "complete", AsyncMock(return_value="LLM 标题")):
+            xhs = await self._get_untitled("长" * 100)
+        assert xhs.title == "LLM 标题"
 
     @pytest.mark.asyncio
     async def test_long_text_switches_message_type(self, mock_jinja2_env):
