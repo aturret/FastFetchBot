@@ -15,13 +15,14 @@ from typing import Optional
 
 from fastfetchbot_shared.exceptions import ExternalServiceError
 from fastfetchbot_shared.services import llm
+from fastfetchbot_shared.services.llm import config as llm_config
 from fastfetchbot_shared.services.scrapers.config import settings
 from fastfetchbot_shared.utils.logger import logger
 from fastfetchbot_shared.utils.parse import first_title_line
 
 ELLIPSIS = "…"
 LLM_INPUT_LIMIT = 4000  # characters of body sent to the LLM
-LLM_MAX_TOKENS = 1024  # room for reasoning models; the answer itself is short
+LLM_MAX_TOKENS = 4096  # includes reasoning models' thinking; the answer itself is short
 
 TITLE_PROMPT = """You write a title for a social media post.
 Rules:
@@ -81,7 +82,13 @@ async def summarize_title(body: str, max_chars: Optional[int] = None) -> str:
     """Ask the LLM for a title. Raises ExternalServiceError on failure or empty output."""
     max_chars = max_chars if max_chars is not None else settings.TITLE_MAX_CHARS
     system = TITLE_PROMPT.format(max_chars=max_chars, max_latin=2 * max_chars)
-    answer = await llm.complete(system, body[:LLM_INPUT_LIMIT], max_tokens=LLM_MAX_TOKENS)
+    answer = await llm.complete(
+        system,
+        body[:LLM_INPUT_LIMIT],
+        max_tokens=LLM_MAX_TOKENS,
+        low_reasoning=True,
+        model=llm_config.settings.title_model,
+    )
     title = _clean_llm_title(answer)
     if not title:
         raise ExternalServiceError(f"LLM returned no usable title: {answer[:100]!r}")
@@ -114,7 +121,7 @@ async def resolve_title(
     if display_width(line) <= max_width:
         return line
 
-    if llm.is_configured():
+    if llm.is_configured(model=llm_config.settings.title_model):
         try:
             return await summarize_title(body, max_chars)
         except ExternalServiceError as e:

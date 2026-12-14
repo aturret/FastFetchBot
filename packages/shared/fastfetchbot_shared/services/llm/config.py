@@ -18,6 +18,8 @@ class LlmSettings(BaseSettings):
     # Only used by the openai provider, e.g. https://api.deepseek.com/v1
     LLM_BASE_URL: Optional[str] = None
     LLM_MODEL: Optional[str] = None
+    # Model for post titles; a fast non-thinking model fits best. Empty -> LLM_MODEL
+    LLM_TITLE_MODEL: Optional[str] = None
     # Seconds; callers with long jobs (article extraction) pass their own timeout
     LLM_TIMEOUT: float = 8.0
     # Legacy key, still used when LLM_PROVIDER=openai and LLM_API_KEY is unset
@@ -36,6 +38,10 @@ class LlmSettings(BaseSettings):
     @property
     def model(self) -> Optional[str]:
         return self.LLM_MODEL or DEFAULT_MODELS.get(self.provider)
+
+    @property
+    def title_model(self) -> Optional[str]:
+        return self.LLM_TITLE_MODEL or self.model
 
 
 settings = LlmSettings()

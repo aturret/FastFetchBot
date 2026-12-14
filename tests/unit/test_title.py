@@ -104,8 +104,22 @@ class TestResolveTitle:
             result = await resolve_title(None, "长" * 100, fallback="fb")
         assert result == "周末爬山记"
         system, user = complete.await_args.args
+        assert complete.await_args.kwargs == {
+            "max_tokens": 4096, "low_reasoning": True, "model": "gpt-5-nano",
+        }
         assert "20 Chinese characters" in system
         assert user == "长" * 100
+
+    @pytest.mark.asyncio
+    async def test_llm_uses_title_model(self, monkeypatch):
+        from fastfetchbot_shared.services.llm import config as llm_config
+
+        monkeypatch.setattr(llm_config.settings, "LLM_TITLE_MODEL", "fast-lite")
+        with patch.object(title_mod.llm, "is_configured", return_value=True) as configured, \
+                patch.object(title_mod.llm, "complete", AsyncMock(return_value="标题")) as complete:
+            await resolve_title(None, "长" * 100, fallback="fb")
+        assert configured.call_args.kwargs == {"model": "fast-lite"}
+        assert complete.await_args.kwargs["model"] == "fast-lite"
 
     @pytest.mark.asyncio
     async def test_llm_label_and_extra_lines_stripped(self):
