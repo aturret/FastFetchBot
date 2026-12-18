@@ -26,10 +26,11 @@ class TestWorkerStartup:
              ) as mock_fic_start:
             mock_settings.DATABASE_ON = True
             mock_settings.MONGODB_URL = "mongodb://localhost:27017"
+            mock_settings.MONGODB_DATABASE = "prod"
 
             await WorkerSettings.on_startup({})
 
-        mock_init.assert_awaited_once_with("mongodb://localhost:27017")
+        mock_init.assert_awaited_once_with("mongodb://localhost:27017", "prod")
         mock_fic_start.assert_awaited_once()
 
     @pytest.mark.asyncio

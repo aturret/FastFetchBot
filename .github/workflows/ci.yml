@@ -1,11 +1,12 @@
+# Builds immutable images for every push to main, posts a card to Telegram and asks the ops
+# repository to deploy them to stage. Prod is never deployed from here: it is promoted from
+# Telegram once stage is healthy. v* tags are handled by release-retag.yml.
 name: ci
 
 on:
   push:
     branches:
       - main
-    tags:
-      - 'v*'
 
 concurrency:
   group: fastfetchbot
@@ -19,8 +20,7 @@ jobs:
       packages: write
     outputs:
       skip: ${{ steps.check_message.outputs.skip }}
-      docker_tag: ${{ steps.env_vars.outputs.docker_tag }}
-      version_tag: ${{ steps.env_vars.outputs.version_tag }}
+      short_sha: ${{ steps.tag.outputs.short_sha }}
     strategy:
       matrix:
         include:
@@ -52,21 +52,12 @@ jobs:
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Determine Environment Tags
-        id: env_vars
-        run: |
-          # Check if the workflow was triggered by a tag or a branch push
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            # Production Environment (Tag Trigger)
-            VERSION_TAG=${GITHUB_REF#refs/tags/}
-            echo "docker_tag=latest" >> "$GITHUB_OUTPUT"
-            echo "version_tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
-          else
-            # Staging Environment (Main Branch Trigger)
-            echo "docker_tag=stage" >> "$GITHUB_OUTPUT"
-            # Use the short commit SHA as a secondary tag for tracking
-            echo "version_tag=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
-          fi
+      # The only tag pushed from main. Moving tags are intentionally not published here:
+      # the ops repository points :stage and :prod at the version that is really running
+      # there, and release-retag.yml moves :latest when a v* tag is released.
+      - name: Compute immutable image tag
+        id: tag
+        run: echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -94,29 +85,56 @@ jobs:
           push: true
           build-args: |
             APP_VERSION=${{ env.APP_VERSION }}
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/fastfetchbot-${{ matrix.image_suffix }}:${{ steps.env_vars.outputs.docker_tag }}
-            ghcr.io/${{ github.repository_owner }}/fastfetchbot-${{ matrix.image_suffix }}:${{ steps.env_vars.outputs.version_tag }}
+          tags: ghcr.io/${{ github.repository_owner }}/fastfetchbot-${{ matrix.image_suffix }}:${{ steps.tag.outputs.short_sha }}
 
-  trigger-deploy:
-    name: Trigger Deployment
-    # `needs: build` waits for every matrix leg (api, tgbot, worker, async-worker)
-    # to finish successfully, so the deployment is dispatched exactly once.
+  notify:
+    name: Notify and Deploy to Stage
+    # `needs: build` waits for every matrix leg, so this runs once, after all images exist.
     needs: build
-    # Only on push to main (stage) or v* tags (prod); never on pull_request.
-    # Also skipped when images were not pushed because of the [github-action] marker.
+    # Skip when the build was cancelled or skipped via the [github-action] marker.
     if: >-
-      ${{ github.event_name == 'push'
-      && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+      ${{ always()
+      && needs.build.result != 'cancelled'
       && needs.build.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      contents: read
     steps:
-      - name: Dispatch deploy workflow in ops repository
+      - name: Checkout
+        if: ${{ needs.build.result == 'success' }}
+        uses: actions/checkout@v4
+
+      # The chat must be the channel vps-ops posts to: its deployment card replies to this one.
+      # A Telegram outage must not block the deployment.
+      - name: Send "images published" card
+        id: card
+        if: ${{ needs.build.result == 'success' }}
+        continue-on-error: true
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TELEGRAM_DEBUG_CHANNEL_ID }}
+          PROJECT_KEY: fastfetchbot # must match the key in the Deploy Bot's projects.yaml
+          DEPLOY_MODE: auto-stage
+          SHORT_SHA: ${{ needs.build.outputs.short_sha }}
+          IMAGES: fastfetchbot-{api,tgbot,worker,async-worker}
+          COMMIT_SHA: ${{ github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          COMMIT_TIMESTAMP: ${{ github.event.head_commit.timestamp }}
+          COMMIT_AUTHOR: ${{ github.actor }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PACKAGES_URL: https://github.com/${{ github.repository_owner }}?tab=packages&repo_name=${{ github.event.repository.name }}
+        run: python3 .github/scripts/notify_telegram.py
+
+      - name: Deploy to stage
+        id: deploy
+        if: ${{ needs.build.result == 'success' }}
         env:
           # Ops repository path and token come from secrets only; never echo them.
           OPS_REPO: ${{ secrets.OPS_REPO }}
           OPS_DISPATCH_TOKEN: ${{ secrets.OPS_DISPATCH_TOKEN }}
+          SHORT_SHA: ${{ needs.build.outputs.short_sha }}
+          REPLY_TO_MSG_ID: ${{ steps.card.outputs.message_id }}
         run: |
           set -euo pipefail
 
@@ -125,23 +143,16 @@ jobs:
             exit 1
           fi
 
-          case "${GITHUB_REF}" in
-            refs/heads/main) TARGET="fastfetchbot-stage" ;;
-            refs/tags/v*)    TARGET="fastfetchbot-prod" ;;
-            *)
-              echo "::error::Unsupported ref for deployment: ${GITHUB_REF}"
-              exit 1
-              ;;
-          esac
-
-          SOURCE_REF="${GITHUB_REPOSITORY#*/}@${GITHUB_REF_NAME} (${GITHUB_SHA::7})"
-
-          PAYLOAD=$(jq -n \
-            --arg target "${TARGET}" \
-            --arg source_ref "${SOURCE_REF}" \
-            '{ref: "main", inputs: {target: $target, source_ref: $source_ref}}')
-
-          echo "Dispatching deployment: target=${TARGET}, source_ref=${SOURCE_REF}"
+          PAYLOAD=$(jq -n --arg tag "$SHORT_SHA" --arg reply_to "$REPLY_TO_MSG_ID" '{
+            ref: "main",
+            inputs: {
+              target: "fastfetchbot-stage",
+              image_tag: $tag,
+              action: "deploy",
+              triggered_by: "ci",
+              reply_to_msg_id: $reply_to
+            }
+          }')
 
           # -f makes curl exit non-zero on any non-2xx response (403/404/422, ...),
           # which fails this job and triggers the failure notification below.
@@ -152,23 +163,11 @@ jobs:
             "https://api.github.com/repos/${OPS_REPO}/actions/workflows/deploy.yml/dispatches" \
             -d "${PAYLOAD}"
 
-          echo "Deployment dispatched successfully."
+          echo "Stage deployment of ${SHORT_SHA} requested."
 
-  notify:
-    name: Telegram Notification
-    needs: [build, trigger-deploy]
-    # Run after builds and the deployment dispatch finish, whether they passed or failed.
-    # Skip when the build was cancelled or skipped via the [github-action] marker.
-    # Deployment progress itself is reported by the ops repository's deployment card.
-    if: >-
-      ${{ always()
-      && needs.build.result != 'cancelled'
-      && needs.build.outputs.skip != 'true' }}
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
       - name: Prepare commit message
         id: commit_msg
+        if: ${{ always() && (needs.build.result == 'failure' || steps.deploy.outcome == 'failure') }}
         env:
           # Passed via env (not inline ${{ }}) to avoid shell injection from commit messages
           HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
@@ -176,32 +175,9 @@ jobs:
           MSG=$(printf '%s\n' "$HEAD_COMMIT_MESSAGE" | head -1 | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
           echo "first_line=${MSG}" >> "$GITHUB_OUTPUT"
 
-      - name: Telegram Notification on Build Success
-        uses: appleboy/telegram-action@847a2d3240d33a6137191cc89b3ad7f53e427c06  # master
-        if: ${{ needs.build.result == 'success' }}
-        with:
-          to: ${{ secrets.TELEGRAM_DEBUG_CHANNEL_ID }}
-          token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          format: html
-          message: |
-            ✅ <b>Docker Images Published Successfully</b>
-
-            📦 Images: <code>fastfetchbot-{api,tgbot,worker,async-worker}</code>
-            🏷️ Tags: <code>${{ needs.build.outputs.docker_tag }}</code>, <code>${{ needs.build.outputs.version_tag }}</code>
-            🚀 Deploy dispatch: <code>${{ needs.trigger-deploy.result }}</code>
-            🕐 Timestamp: <code>${{ github.event.head_commit.timestamp }}</code>
-
-            📝 Commit: <code>${{ github.sha }}</code>
-            Message: ${{ steps.commit_msg.outputs.first_line }}
-            Author: <code>${{ github.actor }}</code>
-            Ref: <code>${{ github.ref_name }}</code>
-
-            🔗 <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">View Workflow</a>
-            🔗 <a href="https://github.com/${{ github.repository_owner }}?tab=packages&amp;repo_name=${{ github.event.repository.name }}">View Images</a>
-
       - name: Telegram Notification on Failure
         uses: appleboy/telegram-action@847a2d3240d33a6137191cc89b3ad7f53e427c06  # master
-        if: ${{ needs.build.result == 'failure' || needs.trigger-deploy.result == 'failure' }}
+        if: ${{ always() && (needs.build.result == 'failure' || steps.deploy.outcome == 'failure') }}
         with:
           to: ${{ secrets.TELEGRAM_DEBUG_CHANNEL_ID }}
           token: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -214,4 +190,4 @@ jobs:
             Details: <a href="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}">View Workflow Run</a>
 
             <b>build: ${{ needs.build.result }}</b>
-            <b>trigger-deploy: ${{ needs.trigger-deploy.result }}</b>
+            <b>stage deploy request: ${{ steps.deploy.outcome }}</b>

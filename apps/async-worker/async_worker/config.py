@@ -30,6 +30,7 @@ class AsyncWorkerSettings(BaseSettings):
     MONGODB_USERNAME: str = ""
     MONGODB_PASSWORD: str = ""
     MONGODB_URL: str = ""
+    MONGODB_DATABASE: str = "telegram_bot"
 
     # Timeout
     DOWNLOAD_VIDEO_TIMEOUT: int = 600

@@ -15,9 +15,15 @@ from fastfetchbot_shared.utils.parse import get_html_text_length
 @pydantic_dataclass
 class DatabaseMediaFile(MediaFile):
     """Media file for MongoDB storage. Inherits all MediaFile fields and adds
-    ``file_key`` for the S3 object key after upload."""
+    ``file_key`` for the S3 object key after upload, and ``telegram_file_ids``.
+
+    Telegram file_ids only work for the bot that uploaded the file, so they are stored per
+    bot (bot user ID as string -> file_id). The inherited ``telegram_file_id`` is not used
+    in the database: older documents may hold one there without its owner being known.
+    """
 
     file_key: Optional[str] = None
+    telegram_file_ids: Optional[dict[str, str]] = None
 
 
 class Metadata(Document):

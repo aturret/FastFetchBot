@@ -271,10 +271,17 @@ A cookie is optional, but without one only the web-page fallbacks are available 
 
 ## CI/CD
 
-The GitHub Actions pipeline (`.github/workflows/ci.yml`) automatically builds and pushes both microservice images to GitHub Container Registry on every push to `main`:
+Every push to `main` (`.github/workflows/ci.yml`) builds four images and tags each one only with the 7-character commit SHA, e.g. `:b3c09be`:
+- `ghcr.io/aturret/fastfetchbot-api`
+- `ghcr.io/aturret/fastfetchbot-tgbot`
+- `ghcr.io/aturret/fastfetchbot-worker`
+- `ghcr.io/aturret/fastfetchbot-async-worker`
 
-- `ghcr.io/aturret/fastfetchbot-api:latest`
-- `ghcr.io/aturret/fastfetchbot-telegram-bot:latest`
+It then posts a Telegram card (`.github/scripts/notify_telegram.py`) and asks the ops repository to deploy that version to stage. Prod deploys and rollbacks are triggered from Telegram through the Deploy Bot.
+
+After a successful deploy or rollback, the ops repository points `:stage` / `:prod` at the version that is running there.
+
+Pushing a `v*` tag (`.github/workflows/release-retag.yml`) adds `:<version>` and `:latest` to the images already built from that commit. Nothing is rebuilt or deployed, so the commit must have a successful `main` build first.
 
 ## Acknowledgements
 

@@ -32,6 +32,7 @@ class ApiSettings(BaseSettings):
     MONGODB_PORT: int = 27017
     MONGODB_HOST: str = "localhost"
     MONGODB_URL: str = ""
+    MONGODB_DATABASE: str = "telegram_bot"
 
     # File exporter
     FILE_EXPORTER_ON: bool = True

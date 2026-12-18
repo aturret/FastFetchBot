@@ -95,7 +95,7 @@ class TestProcessFileIdUpdate:
         # Create a mock Metadata document with media_files
         mock_mf = MagicMock()
         mock_mf.url = "https://img.com/1.jpg"
-        mock_mf.telegram_file_id = None
+        mock_mf.telegram_file_ids = None
 
         mock_doc = MagicMock()
         mock_doc.media_files = [mock_mf]
@@ -115,6 +115,7 @@ class TestProcessFileIdUpdate:
             await _process_file_id_update(
                 {
                     "metadata_url": "https://example.com/post/1",
+                    "bot_id": 111,
                     "file_id_updates": [
                         {
                             "url": "https://img.com/1.jpg",
@@ -125,7 +126,7 @@ class TestProcessFileIdUpdate:
                 }
             )
 
-        assert mock_mf.telegram_file_id == "AgACAgI123"
+        assert mock_mf.telegram_file_ids == {"111": "AgACAgI123"}
         mock_doc.save.assert_awaited_once()
 
     @pytest.mark.asyncio
@@ -134,7 +135,7 @@ class TestProcessFileIdUpdate:
 
         mock_mf = MagicMock()
         mock_mf.url = "https://vid.com/v.mp4"
-        mock_mf.telegram_file_id = None
+        mock_mf.telegram_file_ids = None
         mock_mf.width = None
         mock_mf.height = None
         mock_mf.duration = None
@@ -157,6 +158,7 @@ class TestProcessFileIdUpdate:
             await _process_file_id_update(
                 {
                     "metadata_url": "https://example.com/post/1",
+                    "bot_id": 111,
                     "file_id_updates": [
                         {
                             "url": "https://vid.com/v.mp4",
@@ -170,7 +172,7 @@ class TestProcessFileIdUpdate:
                 }
             )
 
-        assert mock_mf.telegram_file_id == "BAACAgI456"
+        assert mock_mf.telegram_file_ids == {"111": "BAACAgI456"}
         assert mock_mf.width == 720
         assert mock_mf.height == 1280
         assert mock_mf.duration == 14
@@ -182,7 +184,7 @@ class TestProcessFileIdUpdate:
 
         mock_mf = MagicMock()
         mock_mf.url = "https://img.com/1.jpg"
-        mock_mf.telegram_file_id = "existing_id"  # already set
+        mock_mf.telegram_file_ids = {"111": "existing_id"}  # already set
 
         mock_doc = MagicMock()
         mock_doc.media_files = [mock_mf]
@@ -202,6 +204,7 @@ class TestProcessFileIdUpdate:
             await _process_file_id_update(
                 {
                     "metadata_url": "https://example.com/post/1",
+                    "bot_id": 111,
                     "file_id_updates": [
                         {
                             "url": "https://img.com/1.jpg",
@@ -213,7 +216,7 @@ class TestProcessFileIdUpdate:
             )
 
         # Should not overwrite existing file_id
-        assert mock_mf.telegram_file_id == "existing_id"
+        assert mock_mf.telegram_file_ids == {"111": "existing_id"}
         # No changes → should not save
         mock_doc.save.assert_not_awaited()
 
@@ -223,7 +226,7 @@ class TestProcessFileIdUpdate:
 
         mock_mf = MagicMock()
         mock_mf.url = "https://other.com/2.jpg"  # different URL
-        mock_mf.telegram_file_id = None
+        mock_mf.telegram_file_ids = None
 
         mock_doc = MagicMock()
         mock_doc.media_files = [mock_mf]
@@ -243,6 +246,7 @@ class TestProcessFileIdUpdate:
             await _process_file_id_update(
                 {
                     "metadata_url": "https://example.com/post/1",
+                    "bot_id": 111,
                     "file_id_updates": [
                         {
                             "url": "https://img.com/1.jpg",
@@ -274,6 +278,7 @@ class TestProcessFileIdUpdate:
             await _process_file_id_update(
                 {
                     "metadata_url": "https://example.com/missing",
+                    "bot_id": 111,
                     "file_id_updates": [
                         {
                             "url": "https://img.com/1.jpg",
@@ -298,11 +303,11 @@ class TestProcessFileIdUpdate:
 
         mock_mf1 = MagicMock()
         mock_mf1.url = "https://img.com/1.jpg"
-        mock_mf1.telegram_file_id = None
+        mock_mf1.telegram_file_ids = None
 
         mock_mf2 = MagicMock()
         mock_mf2.url = "https://vid.com/v.mp4"
-        mock_mf2.telegram_file_id = None
+        mock_mf2.telegram_file_ids = None
 
         mock_doc = MagicMock()
         mock_doc.media_files = [mock_mf1, mock_mf2]
@@ -322,6 +327,7 @@ class TestProcessFileIdUpdate:
             await _process_file_id_update(
                 {
                     "metadata_url": "https://example.com/post/1",
+                    "bot_id": 111,
                     "file_id_updates": [
                         {
                             "url": "https://img.com/1.jpg",
@@ -337,9 +343,48 @@ class TestProcessFileIdUpdate:
                 }
             )
 
-        assert mock_mf1.telegram_file_id == "photo_id"
-        assert mock_mf2.telegram_file_id == "video_id"
+        assert mock_mf1.telegram_file_ids == {"111": "photo_id"}
+        assert mock_mf2.telegram_file_ids == {"111": "video_id"}
         mock_doc.save.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("bot_id", "expected"),
+        [
+            (222, {"111": "first_bot_id", "222": "new_id"}),
+            (None, {"111": "first_bot_id"}),  # sender unknown: the file_id is unusable
+        ],
+    )
+    async def test_file_ids_are_kept_per_bot(self, bot_id, expected):
+        from async_worker.services.file_id_consumer import _process_file_id_update
+
+        media_file = MagicMock(
+            url="https://img.com/1.jpg", telegram_file_ids={"111": "first_bot_id"}
+        )
+        doc = MagicMock(media_files=[media_file], save=AsyncMock())
+        query = MagicMock(first_or_none=AsyncMock(return_value=doc))
+        query.sort.return_value = query.limit.return_value = query
+        payload = {
+            "metadata_url": "https://example.com/post/1",
+            "file_id_updates": [
+                {
+                    "url": "https://img.com/1.jpg",
+                    "media_type": "image",
+                    "telegram_file_id": "new_id",
+                }
+            ],
+        }
+        if bot_id is not None:
+            payload["bot_id"] = bot_id
+
+        with patch(
+            "fastfetchbot_shared.database.mongodb.models.metadata.Metadata"
+        ) as MockMetadata:
+            MockMetadata.find.return_value = query
+            await _process_file_id_update(payload)
+
+        assert media_file.telegram_file_ids == expected
+        assert doc.save.await_count == (bot_id is not None)
 
 
 # ---------------------------------------------------------------------------

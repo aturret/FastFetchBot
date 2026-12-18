@@ -34,7 +34,8 @@ async def scrape_and_enrich(
         source: URL source platform (e.g. "twitter", "weibo").
         content_type: Content type (e.g. "social_media", "video").
         bot_id: Telegram bot user ID. Used to route results to the correct
-                bot's outbox queue (``scrape:outbox:{bot_id}``).
+                bot's outbox queue (``scrape:outbox:{bot_id}``) and to pick the
+                cached Telegram file_ids that belong to this bot.
         store_telegraph: Override Telegraph publishing flag.
         store_document: Override PDF export flag.
         force_refresh_cache: If True, bypass the database cache and re-scrape.
@@ -56,6 +57,7 @@ async def scrape_and_enrich(
             store_document=False,
             store_database=settings.DATABASE_ON,
             database_cache_ttl=-1 if force_refresh_cache else settings.DATABASE_CACHE_TTL,
+            bot_id=bot_id,
             celery_app=celery_app,
             timeout=settings.DOWNLOAD_VIDEO_TIMEOUT,
             **kwargs,

@@ -52,6 +52,7 @@ async def capture_and_push_file_ids(
     uncached_info: list[dict],
     sent_messages: tuple[Message, ...],
     metadata_url: str,
+    bot_id: int,
 ) -> None:
     """Extract file_ids from sent messages and push updates to Redis for the async worker.
 
@@ -61,6 +62,7 @@ async def capture_and_push_file_ids(
             each entry corresponds to a message at the same position.
         sent_messages: tuple of Message objects returned by send_media_group.
         metadata_url: the original scraped page URL, used as the key for MongoDB lookup.
+        bot_id: ID of the sending bot; file_ids are only valid for the bot that uploaded the file.
     """
     file_id_updates = []
 
@@ -88,6 +90,7 @@ async def capture_and_push_file_ids(
         payload = json.dumps(
             {
                 "metadata_url": metadata_url,
+                "bot_id": bot_id,
                 "file_id_updates": file_id_updates,
             },
             ensure_ascii=False,
