@@ -93,6 +93,37 @@ class TestGetItemCacheLookup:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("bot_id", "expected"), [(111, "id_a"), ("222", "id_b"), (333, None), (None, None)]
+    )
+    async def test_cache_hit_exposes_only_file_ids_of_the_requesting_bot(
+        self, make_service, bot_id, expected
+    ):
+        doc = MagicMock()
+        doc.model_dump.return_value = {
+            "title": "t",
+            "media_files": [
+                {
+                    "url": "https://img.com/1.jpg",
+                    "telegram_file_id": "legacy_id_of_unknown_bot",
+                    "telegram_file_ids": {"111": "id_a", "222": "id_b"},
+                },
+                {"url": "https://img.com/2.jpg", "telegram_file_ids": None},
+            ],
+        }
+        with patch(
+            "fastfetchbot_shared.database.mongodb.cache.find_cached",
+            new_callable=AsyncMock,
+            return_value=doc,
+        ):
+            result = await make_service(bot_id=bot_id).get_item()
+
+        assert result["media_files"] == [
+            {"url": "https://img.com/1.jpg", "telegram_file_id": expected},
+            {"url": "https://img.com/2.jpg", "telegram_file_id": None},
+        ]
+
+    @pytest.mark.asyncio
     async def test_cache_miss_proceeds_to_scrape(self, make_service):
         """When cache returns None, fall through to actual scraping."""
         mock_scraper_instance = MagicMock()

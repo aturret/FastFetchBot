@@ -135,6 +135,7 @@ async def send_item_message(
                             uncached_info=uncached_media_info,
                             sent_messages=tuple(all_sent_messages),
                             metadata_url=data.get("url", ""),
+                            bot_id=application.bot.id,
                         )
                     )
                     task.add_done_callback(_log_file_id_task_exception)

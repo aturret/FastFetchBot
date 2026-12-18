@@ -170,6 +170,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=uncached_info,
                 sent_messages=(msg1, msg2),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         mock_redis.lpush.assert_awaited_once()
@@ -178,6 +179,7 @@ class TestCaptureAndPushFileIds:
 
         assert queue_key == "fileid:updates"
         assert payload["metadata_url"] == "https://example.com/post/1"
+        assert payload["bot_id"] == 111
         assert len(payload["file_id_updates"]) == 2
         assert payload["file_id_updates"][0]["telegram_file_id"] == "AgACAgI123"
         assert payload["file_id_updates"][1]["telegram_file_id"] == "BAACAgI456"
@@ -212,6 +214,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=uncached_info,
                 sent_messages=(msg,),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         payload = json.loads(mock_redis.lpush.call_args[0][1])
@@ -243,6 +246,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=uncached_info,
                 sent_messages=(MagicMock(), msg1),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         payload = json.loads(mock_redis.lpush.call_args[0][1])
@@ -262,6 +266,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=[None, None],
                 sent_messages=(MagicMock(), MagicMock()),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         mock_redis.lpush.assert_not_awaited()
@@ -278,6 +283,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=[],
                 sent_messages=(),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         mock_redis.lpush.assert_not_awaited()
@@ -306,6 +312,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=uncached_info,
                 sent_messages=(msg1,),  # only 1 message
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         payload = json.loads(mock_redis.lpush.call_args[0][1])
@@ -335,6 +342,7 @@ class TestCaptureAndPushFileIds:
                 uncached_info=uncached_info,
                 sent_messages=(msg1,),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )
 
         # No valid file_ids extracted, so nothing pushed
@@ -363,4 +371,5 @@ class TestCaptureAndPushFileIds:
                 uncached_info=uncached_info,
                 sent_messages=(msg1,),
                 metadata_url="https://example.com/post/1",
+                bot_id=111,
             )

@@ -62,7 +62,7 @@ class WorkerSettings:
         if settings.DATABASE_ON:
             from fastfetchbot_shared.database.mongodb import init_mongodb
 
-            await init_mongodb(settings.MONGODB_URL)
+            await init_mongodb(settings.MONGODB_URL, settings.MONGODB_DATABASE)
 
             from async_worker.services import file_id_consumer
 

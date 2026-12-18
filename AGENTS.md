@@ -197,14 +197,16 @@ See `template.env` for a complete reference. Key variables:
 | `MONGODB_USERNAME` | `""` | MongoDB username (async worker only; included in derived URL if set) |
 | `MONGODB_PASSWORD` | `""` | MongoDB password (async worker only) |
 | `MONGODB_URL` | derived | Full MongoDB URI. Overrides host/port/credentials if set explicitly |
+| `MONGODB_DATABASE` | `telegram_bot` | Database name. Use different names when deployments (e.g. stage and prod) share one server |
 
 MongoDB models and connection logic live in `packages/shared/fastfetchbot_shared/database/mongodb/`. Both the API server and async worker use the same shared ODM layer. The `Metadata` Beanie Document stores scraped content with versioning — each re-scrape of the same URL increments the `version` field. The cache system (`find_cached` / `save_metadata`) queries the latest version and checks TTL before deciding to re-scrape.
 
 **Telegram file_id caching** — automatic when `DATABASE_ON` is true and `SCRAPE_MODE` is `queue`:
 - When the bot sends media to users, it extracts Telegram `file_id` values from the `send_media_group` response
 - File_ids are pushed to Redis queue `fileid:updates` via the bot's `file_id_capture` module (fire-and-forget background task)
-- The async worker's `file_id_consumer` processes the queue and persists file_ids to the corresponding `Metadata.media_files[*].telegram_file_id` in MongoDB
-- On subsequent cache hits, `media_files_packaging` uses stored file_ids directly via `InputMediaPhoto(file_id)` etc., skipping HTTP download entirely
+- The async worker's `file_id_consumer` processes the queue and persists file_ids to `Metadata.media_files[*].telegram_file_ids[bot_id]` in MongoDB. A file_id only works for the bot that uploaded the file, so they are stored per bot; the rest of the cached content is shared by all bots
+- On cache hits, `InfoExtractService` (given `bot_id`) exposes only the requesting bot's file_id as `telegram_file_id`; other bots download the media once and add their own
+- `media_files_packaging` then uses these file_ids directly via `InputMediaPhoto(file_id)` etc., skipping HTTP download entirely
 - The bot has no direct MongoDB access — all database writes go through the async worker via Redis
 
 **Future media asset caching plan** — target architecture for decoupling external media handling from the Telegram bot:
@@ -229,11 +231,17 @@ SETTINGS_DATABASE_URL="postgresql+asyncpg://user:pass@host:5432/db" uv run alemb
 
 ## CI/CD
 
-GitHub Actions (`.github/workflows/ci.yml`) builds and pushes all four images on push to `main`:
-- `ghcr.io/aturret/fastfetchbot-api:latest`
-- `ghcr.io/aturret/fastfetchbot-tgbot:latest`
-- `ghcr.io/aturret/fastfetchbot-worker:latest`
-- `ghcr.io/aturret/fastfetchbot-async-worker:latest`
+Every push to `main` (`.github/workflows/ci.yml`) builds four images and tags each one only with the 7-character commit SHA, e.g. `:b3c09be`:
+- `ghcr.io/aturret/fastfetchbot-api`
+- `ghcr.io/aturret/fastfetchbot-tgbot`
+- `ghcr.io/aturret/fastfetchbot-worker`
+- `ghcr.io/aturret/fastfetchbot-async-worker`
+
+It then posts a Telegram card (`.github/scripts/notify_telegram.py`) and asks the ops repository to deploy that version to stage. Prod deploys and rollbacks are triggered from Telegram through the Deploy Bot.
+
+After a successful deploy or rollback, the ops repository points `:stage` / `:prod` at the version that is running there.
+
+Pushing a `v*` tag (`.github/workflows/release-retag.yml`) adds `:<version>` and `:latest` to the images already built from that commit. Nothing is rebuilt or deployed, so the commit must have a successful `main` build first.
 
 ## Development Guidelines
 
