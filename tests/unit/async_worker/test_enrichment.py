@@ -27,7 +27,7 @@ def base_metadata_item():
 @pytest.fixture
 def mock_telegraph():
     """Patch Telegraph.from_dict and .get_telegraph."""
-    with patch("async_worker.services.enrichment.Telegraph") as MockTg:
+    with patch("fastfetchbot_shared.services.enrichment.Telegraph") as MockTg:
         instance = MagicMock()
         instance.get_telegraph = AsyncMock(return_value="https://telegra.ph/test-01")
         MockTg.from_dict.return_value = instance

@@ -1,8 +1,4 @@
-from fastfetchbot_shared.database.mongodb import (
-    init_mongodb,
-    close_mongodb,
-    save_instances,
-)
+from fastfetchbot_shared.database.mongodb import init_mongodb, close_mongodb
 from src.config import settings
 
 

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from src import database
-from src.routers import inoreader, scraper_routers, scraper
+from src.routers import health, inoreader, scraper_routers, scraper
 from src.config import settings
 from fastfetchbot_shared.utils.logger import logger
 from fastfetchbot_shared.exceptions import FastFetchBotError
@@ -62,6 +62,7 @@ def create_app():
         return JSONResponse(status_code=500, content={"error": "Internal server error"})
 
     fastapi_app.add_middleware(LogMiddleware)
+    fastapi_app.include_router(health.router)
     fastapi_app.include_router(inoreader.router)
     fastapi_app.include_router(scraper.router)
     for router in scraper_routers.scraper_routers:

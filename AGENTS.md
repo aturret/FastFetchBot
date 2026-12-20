@@ -55,14 +55,12 @@ The Telegram Bot communicates with the API server over HTTP (`API_SERVER_URL`). 
 ### API Server (`apps/api/src/`)
 
 - **`main.py`** — FastAPI app setup, Sentry integration, lifecycle management
-- **`config.py`** — API-only env vars: BASE_URL, API_KEY, DATABASE_ON, MongoDB, Celery, AWS S3, Inoreader, locale/i18n. **No scraper credentials** (those live in `fastfetchbot_shared.services.scrapers.config`)
-- **`routers/`** — `scraper.py` (generic endpoint), `scraper_routers.py` (platform-specific), `inoreader.py`, `wechat.py`
-- **`services/scrapers/common.py`** — `InfoExtractService` (enriched): extends core `InfoExtractService` from shared with Telegraph publishing, PDF export, DB storage (via `save_metadata()`), and video download (youtube/bilibili). Defaults `database_cache_ttl` from `settings.DATABASE_CACHE_TTL`. Skips enrichment on cache hits via `_cached` flag
-- **`database.py`** — Thin wrapper delegating to `fastfetchbot_shared.database.mongodb` (init/close/save)
-- **`models/database_model.py`** — Re-export wrapper for `Metadata` from shared
-- **`services/file_export/`** — PDF generation, audio transcription (OpenAI), video download
-- **`services/amazon/s3.py`** — S3 storage integration
-- **`services/telegraph/`** — Re-export wrapper: `from fastfetchbot_shared.services.telegraph import Telegraph`
+- **`config.py`** — `ApiSettings`: API key, Inoreader, bot callback URL. MongoDB and Celery settings are inherited from `fastfetchbot_shared.config`. **No scraper credentials** (those live in `fastfetchbot_shared.services.scrapers.config`)
+- **`routers/`** — `health.py` (`GET /health`, liveness only, no API key), `scraper.py` (generic endpoint), `scraper_routers.py` (platform-specific), `inoreader.py`, `wechat.py`
+- **`services/scrapers/common.py`** — `InfoExtractService`: extends the core one from shared with the API config (Celery app, timeout, `DATABASE_ON`, `DATABASE_CACHE_TTL`), the `inoreader` category, and the shared `enrich()`. Cache hits skip enrichment
+- **`database.py`** — Thin wrapper delegating to `fastfetchbot_shared.database.mongodb` (init/close)
+- **`services/amazon/s3.py`** — Dormant S3 upload of exported PDFs. Nothing imports it and no env var enables it, because public S3 links can reveal the owner. Do not reconnect it unless asked to
+- **`services/inoreader/`** — Inoreader client, item scraper and webhook processing
 
 ### Telegram Bot (`apps/telegram-bot/core/`)
 
@@ -77,12 +75,13 @@ The Telegram Bot communicates with the API server over HTTP (`API_SERVER_URL`). 
 ### Async Worker (`apps/async-worker/async_worker/`)
 
 - **`main.py`** — ARQ worker entry point with `on_startup`/`on_shutdown` hooks for MongoDB and file_id consumer lifecycle
-- **`config.py`** — `AsyncWorkerSettings` with MongoDB, Redis, and runtime flags (`file_id_consumer_ready`)
+- **`config.py`** — `AsyncWorkerSettings`: Redis, storage flags and runtime flags (`file_id_consumer_ready`). MongoDB and Celery settings are inherited from `fastfetchbot_shared.config`
+- **`services/enrichment.py`** — Fills in the worker settings and calls the shared `enrich()`
 - **`services/file_id_consumer.py`** — Background Redis BRPOP consumer for `fileid:updates` queue. Receives file_id payloads from the Telegram bot, matches media URLs to the latest `Metadata` document in MongoDB, and persists `telegram_file_id` values. Lifecycle managed via `start()`/`stop()` during worker startup/shutdown when `DATABASE_ON` is true
 
 ### Shared Library (`packages/shared/fastfetchbot_shared/`)
 
-- **`config.py`** — URL patterns (SOCIAL_MEDIA_WEBSITE_PATTERNS, VIDEO_WEBSITE_PATTERNS, BANNED_PATTERNS); shared env vars including `XHS_COOKIE_PATH`
+- **`config.py`** — shared env vars including `XHS_COOKIE_PATH`; `MongoSettings` and `CelerySettings` base classes for the app configs
 - **`models/`** — `classes.py` (NamedBytesIO), `metadata_item.py` (MediaFile with optional `telegram_file_id` for Telegram file_id caching, MetadataItem, MessageType), `telegraph_item.py`, `url_metadata.py`
 - **`utils/`** — `parse.py` (URL parsing, HTML processing, `get_env_bool`), `image.py`, `logger.py`, `network.py`, `cookie.py`
 - **`database/`** — Dual database layer:
@@ -99,6 +98,7 @@ The Telegram Bot communicates with the API server over HTTP (`API_SERVER_URL`). 
   - **`scraper_manager.py`** — `ScraperManager` with lazy initialization for bluesky, weibo, and general scrapers
   - **`templates/`** — 13 Jinja2 templates for platform-specific output formatting (bundled via `__file__`-relative paths)
   - **Platform modules**: `twitter/`, `bluesky/`, `weibo/`, `xiaohongshu/`, `reddit/`, `instagram/`, `zhihu/`, `douban/`, `threads/`, `wechat/`, `general/` (Firecrawl + Zyte)
+- **`services/enrichment.py`** — `enrich()`: Telegraph publishing, PDF export and MongoDB storage after scraping, used by both the API and the async worker. Celery app, timeout, storage flags and an optional document uploader are passed in. A failing step is logged and skipped
 - **`services/telegraph/`** — Telegraph content publishing (creates telegra.ph pages from scraped content)
 - **`services/file_export/`** — Async Celery task wrappers for PDF export, video download, and audio transcription. These accept `celery_app` and `timeout` as constructor parameters (dependency injection) so any app can use them with its own Celery client
 
@@ -194,8 +194,8 @@ See `template.env` for a complete reference. Key variables:
 | `DATABASE_CACHE_TTL` | `86400` | Cache TTL in seconds. `0` = never expire (always use cache) |
 | `MONGODB_HOST` | `localhost` | MongoDB host |
 | `MONGODB_PORT` | `27017` | MongoDB port |
-| `MONGODB_USERNAME` | `""` | MongoDB username (async worker only; included in derived URL if set) |
-| `MONGODB_PASSWORD` | `""` | MongoDB password (async worker only) |
+| `MONGODB_USERNAME` | `""` | MongoDB username (included in the derived URL if set together with the password) |
+| `MONGODB_PASSWORD` | `""` | MongoDB password |
 | `MONGODB_URL` | derived | Full MongoDB URI. Overrides host/port/credentials if set explicitly |
 | `MONGODB_DATABASE` | `telegram_bot` | Database name. Use different names when deployments (e.g. stage and prod) share one server |
 
@@ -276,9 +276,8 @@ Pushing a `v*` tag (`.github/workflows/release-retag.yml`) adds `:<version>` and
 - **`packages/file-export/` (`fastfetchbot-file-export`)** is exclusively for synchronous Celery worker jobs — the heavy I/O operations that run inside the Celery worker process (yt-dlp video download, WeasyPrint PDF generation, OpenAI audio transcription). Apps never import this package directly; they use the async wrappers in `fastfetchbot_shared.services.file_export` which submit tasks to the Celery worker
 - **Scrapers, templates, and Telegraph live in `packages/shared/`** — they are framework-agnostic and reusable
 - Scraper config (platform credentials, Firecrawl/Zyte settings) lives in `fastfetchbot_shared.services.scrapers.config`, **not** in `apps/api/src/config.py`
-- API-only config (BASE_URL, MongoDB, Celery, AWS, Inoreader) stays in `apps/api/src/config.py`
-- The API's `InfoExtractService` (in `apps/api/src/services/scrapers/common.py`) extends the shared core to add Telegraph, PDF, DB, and video enrichment
-- API `services/telegraph/` is a re-export wrapper — the real implementation is in shared
+- API-only config (API key, Inoreader) stays in `apps/api/src/config.py`; settings used by several apps go to `fastfetchbot_shared.config`
+- Enrichment steps (Telegraph, PDF, DB) live in `fastfetchbot_shared.services.enrichment`. Change them there, not in an app, so that the API and the async worker stay identical
 - Telegram bot code goes in `apps/telegram-bot/core/`
 - The bot communicates with the API only via HTTP — no direct imports of API code
 - Jinja2 templates for output formatting, with i18n support via Babel

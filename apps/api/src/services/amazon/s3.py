@@ -1,69 +1,50 @@
-import asyncio
-import uuid
-from datetime import datetime
-from urllib.parse import urlparse, quote
+"""Dormant: upload of exported PDFs to S3. Nothing imports this module.
 
-import aiofiles.os
+It is disconnected on purpose: public S3 links can reveal who owns the bucket or its domain.
+No environment variable turns it on. To use it again, install the API's "s3" extra and pass
+``upload_document`` to ``enrich()`` in src/services/scrapers/common.py.
+"""
+
+from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import aioboto3
-from botocore.exceptions import ClientError
+import aiofiles.os
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from fastfetchbot_shared.exceptions import ExternalServiceError
 from fastfetchbot_shared.utils.logger import logger
-from fastfetchbot_shared.utils.network import download_file_to_local
-from src.config import settings
 
+
+class S3Settings(BaseSettings):
+    """The access keys are read by boto itself (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)."""
+
+    model_config = SettingsConfigDict(extra="ignore")
+
+    AWS_S3_BUCKET_NAME: str = ""
+    AWS_S3_REGION_NAME: str = ""
+    AWS_DOMAIN_HOST: str = ""
+
+
+settings = S3Settings()
 session = aioboto3.Session()
-image_url_host = (
-    settings.AWS_DOMAIN_HOST
-    if settings.AWS_DOMAIN_HOST
-    else f"{settings.AWS_S3_BUCKET_NAME}.s3.{settings.AWS_REGION_NAME}.amazonaws.com"
-)
 
 
-async def download_and_upload(url: str, referer: str = None, suite: str = "test") -> str:
-    urlparser = urlparse(url)
-    file_name = (urlparser.netloc + urlparser.path).replace("/", "-")
-    local_path = await download_file_to_local(url=url, referer=referer, file_name=file_name)
-    local_path = Path(local_path)
-    file_name = local_path.name
-    if not local_path:
-        return ""
-    s3_path = await upload(
-        suite=suite,
-        staging_path=local_path,
-        file_name=file_name,
+async def upload_document(local_path: str) -> str:
+    """Move a local file to S3 and return its URL. The local file is kept if the upload fails."""
+    path = Path(local_path)
+    key = f"documents/{datetime.now():%Y-%m-%d}/{path.name}"
+    try:
+        async with session.client("s3") as s3:
+            with path.open("rb") as file:
+                await s3.upload_fileobj(file, settings.AWS_S3_BUCKET_NAME, key)
+    except Exception as e:
+        raise ExternalServiceError(f"Failed to upload {path.name} to S3") from e
+    logger.info(f"Uploaded {key} to S3")
+    await aiofiles.os.remove(path)
+    host = (
+        settings.AWS_DOMAIN_HOST
+        or f"{settings.AWS_S3_BUCKET_NAME}.s3.{settings.AWS_S3_REGION_NAME}.amazonaws.com"
     )
-    await aiofiles.os.remove(local_path)
-    return s3_path
-
-
-async def upload(
-        staging_path: Path,
-        bucket: str = None,
-        suite: str = "test",
-        release: str = datetime.now().strftime("%Y-%m-%d"),
-        file_name: str = None,
-) -> str:
-    if bucket is None:
-        bucket = settings.AWS_S3_BUCKET_NAME
-    if not file_name:
-        file_name = uuid.uuid4().hex
-    blob_s3_key = f"{suite}/{release}/{file_name}"
-    async with session.client("s3") as s3:
-        try:
-            with staging_path.open("rb") as spfp:
-                logger.info(f"Uploading {blob_s3_key}")
-                await s3.upload_fileobj(
-                    spfp,
-                    bucket,
-                    blob_s3_key,
-                )
-                logger.info(f"Uploaded {file_name} to {suite}/{release}")
-        except Exception as e:
-            logger.error(f"Failed to upload {file_name} to {suite}/{release}, {e}")
-            return ""
-        image_url = f"https://{image_url_host}/{blob_s3_key}"
-        urlparser = urlparse(image_url)
-        quoted_url = urlparser.scheme + "://" + urlparser.netloc + quote(urlparser.path)
-        return quoted_url
+    return f"https://{host}/{quote(key)}"

@@ -16,6 +16,13 @@ services:
       - CELERY_RESULT_BACKEND=redis://redis:6379/1
     ports:
       - 10450:10450
+    healthcheck:
+      # gunicorn listens on $PORT, or on 8000 when PORT is not set
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${PORT:-8000}/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     depends_on:
       - telegram-bot-api
       - redis
