@@ -1,5 +1,6 @@
 import os
 import tempfile
+from urllib.parse import quote_plus
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -52,7 +53,7 @@ class MongoSettings(BaseSettings):
         if not self.MONGODB_URL:
             credentials = ""
             if self.MONGODB_USERNAME and self.MONGODB_PASSWORD:
-                credentials = f"{self.MONGODB_USERNAME}:{self.MONGODB_PASSWORD}@"
+                credentials = f"{quote_plus(self.MONGODB_USERNAME)}:{quote_plus(self.MONGODB_PASSWORD)}@"
             self.MONGODB_URL = f"mongodb://{credentials}{self.MONGODB_HOST}:{self.MONGODB_PORT}"
         return self
 
