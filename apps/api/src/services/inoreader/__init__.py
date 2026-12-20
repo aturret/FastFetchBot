@@ -31,22 +31,13 @@ class Inoreader(MetadataItem):
             self.raw_content = data.get("content", "")
             self.content = self.raw_content
             self.timestamp = _parse_inoreader_timestamp(data.get("timestamp"))
-        if kwargs.get("category"):
+        # The scraper category is always "inoreader"; keep the item's own one when it has it
+        if kwargs.get("category") and not getattr(self, "category", ""):
             self.category = kwargs["category"]
         self.media_files = []
         self.message_type = MessageType.LONG
         if not hasattr(self, "timestamp"):
             self.timestamp = None
-
-    def _from_data(self, data: dict):
-        self.title = data.get("title", "")
-        self.message = data.get("message", "")
-        self.author = data.get("author", "")
-        self.author_url = data.get("author_url", "")
-        self.category = data.get("category", "")
-        self.raw_content = data.get("content", "")
-        self.content = self.raw_content
-        self.timestamp = _parse_inoreader_timestamp(data.get("timestamp"))
 
     async def get_item(self, api: bool = False) -> dict:
         if api:
