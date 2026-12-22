@@ -6,14 +6,14 @@ from typing import Any
 from fastfetchbot_shared.exceptions import ScraperError
 from fastfetchbot_shared.models.metadata_item import MediaFile, MessageType, MetadataItem
 from fastfetchbot_shared.services.scrapers.config import JINJA2_ENV, settings
-from fastfetchbot_shared.utils.parse import extract_title_line, get_html_text_length
+from fastfetchbot_shared.services.scrapers.title import resolve_title
+from fastfetchbot_shared.utils.parse import get_html_text_length
 from .api import fetch_channels_video
 
 short_text_template = JINJA2_ENV.get_template("wechat_channels_short_text.jinja2")
 content_template = JINJA2_ENV.get_template("wechat_channels_content.jinja2")
 
 SHORT_TEXT_LIMIT = 500
-TITLE_LIMIT = 30
 MISSING_COOKIE = "微信视频号需要配置腾讯元宝登录 Cookie（WECHAT_CHANNELS_YUANBAO_COOKIE）"
 
 
@@ -37,14 +37,15 @@ class WechatChannels(MetadataItem):
         if not self.cookie:
             raise ScraperError(MISSING_COOKIE)
         video = await fetch_channels_video(self.url, self.cookie)
-        self._process(video)
+        await self._process(video)
         return self.to_dict()
 
-    def _process(self, video) -> None:
+    async def _process(self, video) -> None:
         description = video.description.strip()
         self.author = video.author
-        title = extract_title_line(description, TITLE_LIMIT)
-        self.title = title or (f"{video.author}的视频号" if video.author else "微信视频号")
+        self.title = await resolve_title(
+            None, description, fallback=f"{video.author}的视频号" if video.author else "微信视频号"
+        )
         # A one-line description is already the title; don't repeat it as the body.
         if description == self.title:
             description = ""

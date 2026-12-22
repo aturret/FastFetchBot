@@ -217,7 +217,7 @@ class TestWechatChannelsItem:
         long_desc = "长" * 40
         with patch(FETCH_PATCH, AsyncMock(return_value=ChannelsVideo(long_desc, "作者", "https://v", None))):
             result = await WechatChannels(url=SHARE, cookie=COOKIE).get_item()
-        assert result["title"] == "长" * 30 + "…"
+        assert result["title"] == "长" * 19 + "…"
         with patch(FETCH_PATCH, AsyncMock(return_value=ChannelsVideo("", "作者", "https://v", None))):
             result = await WechatChannels(url=SHARE, cookie=COOKIE).get_item()
         assert result["title"] == "作者的视频号"

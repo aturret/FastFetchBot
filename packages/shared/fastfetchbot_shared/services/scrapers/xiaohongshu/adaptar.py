@@ -675,10 +675,8 @@ class XhsSinglePostAdapter:
         return {
             "note_id": note_id,
             "type": note_type,
-            "title": str(
-                _pick(note_item, "title", default="")
-                or str(_pick(note_item, "desc", default=""))[:255]
-            ),
+            # Native title only: untitled notes get one in Xiaohongshu._process_xiaohongshu_note.
+            "title": str(_pick(note_item, "title", default="") or ""),
             "desc": str(_pick(note_item, "desc", default="")),
             "video_urls": video_urls,
             "time": str(_pick(note_item, "time", default="")),

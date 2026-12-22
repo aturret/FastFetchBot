@@ -9,6 +9,7 @@ from fastfetchbot_shared.utils.parse import (
     wrap_text_into_html,
 )
 from fastfetchbot_shared.services.scrapers.config import JINJA2_ENV, XHS_COOKIE_STRING
+from fastfetchbot_shared.services.scrapers.title import resolve_title
 from .adaptar import XhsSinglePostAdapter
 
 environment = JINJA2_ENV
@@ -48,14 +49,16 @@ class Xiaohongshu(MetadataItem):
 
     async def _process_xiaohongshu_note(self, json_data: dict):
         user = json_data.get("user", {}) or {}
-        self.title = json_data.get("title")
         self.author = user.get("nickname")
-        if not self.title and self.author:
-            self.title = f"{self.author}的小红书笔记"
         self.author_url = (
             "https://www.xiaohongshu.com/user/profile/" + user.get("user_id", "")
         )
         self.raw_content = clean_xhs_hashtags(json_data.get("desc", ""))
+        self.title = await resolve_title(
+            json_data.get("title"),
+            self.raw_content,
+            fallback=f"{self.author}的小红书笔记" if self.author else "小红书笔记",
+        )
         raw_time = json_data.get("time", 0)
         raw_updated = json_data.get("last_update_time", 0)
         self.timestamp = _parse_xiaohongshu_timestamp(raw_time)
