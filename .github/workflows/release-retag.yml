@@ -1,0 +1,74 @@
+# Releases a v* tag by adding tags to the images already built (and tested on stage) from
+# the same commit on main. Nothing is rebuilt, so the released digests are identical.
+# This workflow does not deploy; prod is promoted from Telegram through the Deploy Bot.
+name: release-retag
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+# One release at a time, so two tags never race on :latest
+concurrency:
+  group: fastfetchbot-release
+  cancel-in-progress: false
+
+jobs:
+  retag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/fastfetchbot
+      # Keep in sync with the image_suffix values of the build matrix in ci.yml
+      IMAGE_SUFFIXES: api tgbot worker async-worker
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Retag images
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA::7}"
+          VERSION_TAG="${GITHUB_REF_NAME}"
+
+          # Git tags allow characters that image tags do not (e.g. "/" and "+")
+          if [[ ! "$VERSION_TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "::error::'${VERSION_TAG}' is not a valid image tag."
+            exit 1
+          fi
+
+          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -er .digest; }
+
+          # Verify every image first, so a missing one never leaves a half-finished release
+          for suffix in $IMAGE_SUFFIXES; do
+            SOURCE="${IMAGE_PREFIX}-${suffix}:${SHORT_SHA}"
+            if ! docker buildx imagetools inspect "$SOURCE"; then
+              echo "::error::${SOURCE} is not available. Build this commit on main first (wait for the ci workflow to succeed), then re-run this job."
+              exit 1
+            fi
+          done
+
+          for suffix in $IMAGE_SUFFIXES; do
+            IMAGE="${IMAGE_PREFIX}-${suffix}"
+            docker buildx imagetools create \
+              -t "${IMAGE}:${VERSION_TAG}" \
+              -t "${IMAGE}:latest" \
+              "${IMAGE}:${SHORT_SHA}"
+
+            EXPECTED=$(digest "${IMAGE}:${SHORT_SHA}")
+            ACTUAL=$(digest "${IMAGE}:${VERSION_TAG}")
+            if [[ "$EXPECTED" != "$ACTUAL" ]]; then
+              echo "::error::${IMAGE}:${VERSION_TAG} is ${ACTUAL}, expected ${EXPECTED}."
+              exit 1
+            fi
+            echo "Released ${IMAGE}:${VERSION_TAG} (${ACTUAL})"
+          done

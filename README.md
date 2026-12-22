@@ -65,6 +65,8 @@ FastFetchBot/
 
 The Telegram Bot communicates with the API server over HTTP. In Docker, this is `http://api:10450`.
 
+Both services expose `GET /health` without an API key. It only reports that the process is serving requests; it does not check Redis or MongoDB.
+
 ## Installation
 
 ### Docker (Recommended)
@@ -233,11 +235,6 @@ A cookie is optional, but without one only the web-page fallbacks are available 
 | Variable | Description |
 |----------|-------------|
 | `OPENAI_API_KEY` | OpenAI API key for audio transcription |
-| `AWS_ACCESS_KEY_ID` | Amazon S3 access key |
-| `AWS_SECRET_ACCESS_KEY` | Amazon S3 secret key |
-| `AWS_S3_BUCKET_NAME` | S3 bucket name |
-| `AWS_S3_REGION_NAME` | S3 region |
-| `AWS_DOMAIN_HOST` | Custom domain bound to the S3 bucket |
 
 #### General Webpage Scraping
 
@@ -271,10 +268,17 @@ A cookie is optional, but without one only the web-page fallbacks are available 
 
 ## CI/CD
 
-The GitHub Actions pipeline (`.github/workflows/ci.yml`) automatically builds and pushes both microservice images to GitHub Container Registry on every push to `main`:
+Every push to `main` (`.github/workflows/ci.yml`) builds four images and tags each one only with the 7-character commit SHA, e.g. `:b3c09be`:
+- `ghcr.io/aturret/fastfetchbot-api`
+- `ghcr.io/aturret/fastfetchbot-tgbot`
+- `ghcr.io/aturret/fastfetchbot-worker`
+- `ghcr.io/aturret/fastfetchbot-async-worker`
 
-- `ghcr.io/aturret/fastfetchbot-api:latest`
-- `ghcr.io/aturret/fastfetchbot-telegram-bot:latest`
+It then posts a Telegram card (`.github/scripts/notify_telegram.py`) and asks the ops repository to deploy that version to stage. Prod deploys and rollbacks are triggered from Telegram through the Deploy Bot.
+
+After a successful deploy or rollback, the ops repository points `:stage` / `:prod` at the version that is running there.
+
+Pushing a `v*` tag (`.github/workflows/release-retag.yml`) adds `:<version>` and `:latest` to the images already built from that commit. Nothing is rebuilt or deployed, so the commit must have a successful `main` build first.
 
 ## Acknowledgements
 

@@ -55,7 +55,6 @@ async def process_inoreader_data(
                 url_metadata=url_metadata,
                 data=item,
                 store_document=True,
-                category=item["category"],
             )
         else:
             metadata_item = InfoExtractService(

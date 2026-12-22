@@ -91,11 +91,12 @@ async def _consume_loop() -> None:
 
 
 async def _process_file_id_update(payload: dict) -> None:
-    """Update the latest Metadata document with telegram file_ids."""
+    """Update the latest Metadata document with the file_ids of the bot that sent them."""
     from fastfetchbot_shared.database.mongodb.models.metadata import Metadata
 
     metadata_url = payload.get("metadata_url", "")
     updates = payload.get("file_id_updates", [])
+    bot_id = payload.get("bot_id")
 
     if not metadata_url or not updates:
         logger.warning(f"Invalid file_id update payload: {payload}")
@@ -117,8 +118,13 @@ async def _process_file_id_update(payload: dict) -> None:
         for mf in doc.media_files:
             if mf.url == update["url"]:
                 changed = False
-                if mf.telegram_file_id is None:
-                    mf.telegram_file_id = update["telegram_file_id"]
+                file_ids = mf.telegram_file_ids or {}
+                # Without a bot_id the owner is unknown, so the file_id is unusable
+                if bot_id is not None and str(bot_id) not in file_ids:
+                    mf.telegram_file_ids = {
+                        **file_ids,
+                        str(bot_id): update["telegram_file_id"],
+                    }
                     changed = True
                 if update.get("media_type") == "video":
                     for field in VIDEO_METADATA_FIELDS:

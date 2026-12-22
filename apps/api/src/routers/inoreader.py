@@ -14,11 +14,6 @@ from src.auth import verify_api_key
 router = APIRouter(prefix="/inoreader")
 
 
-async def get_inoreader_webhook_data(data: dict):
-    result = data["items"]
-    return result
-
-
 @router.post("/triggerAsync", dependencies=[Security(verify_api_key)])
 async def inoreader_trigger_webhook(request: Request):
     if not settings.INOREADER_APP_ID or not settings.INOREADER_APP_KEY:

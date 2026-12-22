@@ -19,7 +19,7 @@ async def wechat_gzh_scrape(request: Request):
             "source": "wechat",
         })
     else:
-        customized_url_metadata = request.json()
+        customized_url_metadata = await request.json() if await request.body() else None
         if customized_url_metadata:
             url_metadata = UrlMetadata.from_dict(customized_url_metadata)
         else:

@@ -61,6 +61,7 @@ class InfoExtractService(object):
             store_telegraph: Optional[bool] = True,
             store_document: Optional[bool] = False,
             database_cache_ttl: int = -1,
+            bot_id: Optional[int | str] = None,
             **kwargs,
     ):
         url_metadata = url_metadata.to_dict()
@@ -73,6 +74,7 @@ class InfoExtractService(object):
         self.store_telegraph = store_telegraph
         self.store_document = store_document
         self.database_cache_ttl = database_cache_ttl
+        self.bot_id = bot_id
 
     @property
     def category(self) -> str:
@@ -86,6 +88,16 @@ class InfoExtractService(object):
             return self._get_video_downloader()
         raise ScraperError(f"No scraper registered for category: {category}")
 
+    def _select_file_ids(self, media_files: Optional[list[dict]]) -> None:
+        """Expose only the Telegram file_ids that belong to the requesting bot.
+
+        The cached content is shared by all bots, but a file_id uploaded by another bot
+        is rejected by Telegram. Without one, the bot downloads the media as usual.
+        """
+        for media_file in media_files or []:
+            file_ids = media_file.pop("telegram_file_ids", None) or {}
+            media_file["telegram_file_id"] = file_ids.get(str(self.bot_id))
+
     async def get_item(self, metadata_item: Optional[dict] = None) -> dict:
         # Cache lookup: skip scraping entirely if a valid cached document exists
         if self.store_database and self.database_cache_ttl >= 0:
@@ -97,6 +109,7 @@ class InfoExtractService(object):
                     logger.info("Cache hit, returning cached metadata")
                     result = cached.model_dump(mode="json", exclude={"id"})
                     result["timestamp"] = result.pop("published_timestamp", None)
+                    self._select_file_ids(result.get("media_files"))
                     result["_cached"] = True
                     return result
             except Exception as e:
