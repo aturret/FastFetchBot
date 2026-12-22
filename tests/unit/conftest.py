@@ -32,12 +32,17 @@ def sample_metadata_item_dict():
 
 
 @pytest.fixture(autouse=True)
-def no_real_llm(monkeypatch):
-    """Keep unit tests offline: no LLM is configured unless a test sets one up."""
+def default_llm_and_title_settings(monkeypatch):
+    """Keep unit tests offline and independent of the developer's environment:
+    no LLM is configured, and title settings have their defaults, unless a test sets them."""
     from fastfetchbot_shared.services.llm import config as llm_config
+    from fastfetchbot_shared.services.scrapers import title
 
-    monkeypatch.setattr(llm_config.settings, "LLM_API_KEY", None)
-    monkeypatch.setattr(llm_config.settings, "OPENAI_API_KEY", None)
+    for name, field in type(llm_config.settings).model_fields.items():
+        monkeypatch.setattr(llm_config.settings, name, field.default)
+    # Patch the object title.py holds: some tests reload the config module,
+    # which replaces config.settings.
+    monkeypatch.setattr(title.settings, "TITLE_MAX_CHARS", 20)
 
 
 @pytest.fixture(autouse=True)

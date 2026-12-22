@@ -108,7 +108,8 @@ async def resolve_title(
     2. Else the body's first line (hashtags dropped) is used when it fits.
     3. Else an LLM summary, when an LLM is configured.
     4. Else, or if the LLM fails, the first line truncated.
-    5. `fallback` when the body has no text at all.
+    5. `fallback` when the body has no text at all. It is deliberately not truncated:
+       it is a fixed phrase around an author name, which platforms keep short.
     """
     max_width = max_title_width(max_chars)
     raw_title = (raw_title or "").strip()

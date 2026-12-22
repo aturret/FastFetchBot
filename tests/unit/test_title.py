@@ -92,6 +92,11 @@ class TestResolveTitle:
         assert await resolve_title(None, None, fallback="fb") == "fb"
 
     @pytest.mark.asyncio
+    async def test_fallback_is_not_truncated(self):
+        result = await resolve_title(None, "#a", fallback="作者的小红书笔记", max_chars=5)
+        assert result == "作者的小红书笔记"
+
+    @pytest.mark.asyncio
     async def test_no_llm_truncates(self):
         # conftest leaves the LLM unconfigured
         result = await resolve_title(None, "长" * 100, fallback="fb")

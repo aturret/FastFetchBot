@@ -1515,6 +1515,13 @@ class TestXiaohongshuGetItem:
         assert xhs.title == "Author的小红书笔记"
 
     @pytest.mark.asyncio
+    async def test_title_is_escaped_in_text_and_content(self):
+        xhs = await self._get_untitled("a <b> & c\n正文")
+        assert xhs.title == "a <b> & c"
+        assert ">a &lt;b&gt; &amp; c</a></b>" in xhs.text
+        assert "<h2>a &lt;b&gt; &amp; c</h2>" in xhs.content
+
+    @pytest.mark.asyncio
     async def test_no_title_long_desc_truncated_without_llm(self, mock_jinja2_env):
         xhs = await self._get_untitled("长" * 100)
         assert xhs.title == "长" * 19 + "…"
