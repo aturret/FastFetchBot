@@ -28,7 +28,7 @@ SOCIAL_MEDIA_WEBSITE_PATTERNS = {
     ],
     "wechat": [r"mp\.weixin\.qq\.com\/s", r"mp\.weixin\.qq\.com\/mp\/appmsg\/show"],
     "douyin": [
-        r"^v\.douyin\.com\/\w+",
+        r"^v\.douyin\.com\/[\w-]+",
         r"^(www\.)?douyin\.com\/(video|note)\/\d+",
         r"^(www\.)?iesdouyin\.com\/share\/(video|note|slides)\/\d+",
     ],
