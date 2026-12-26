@@ -98,6 +98,7 @@ class TestLinks:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("url", [
         "https://v.douyin.com/iAbC123/",
+        "https://v.douyin.com/-CSZjss0paU/",  # short codes may start with "-"
         f"https://www.douyin.com/video/{AWEME_ID}",
         f"https://www.douyin.com/note/{AWEME_ID}",
         f"https://www.iesdouyin.com/share/video/{AWEME_ID}/",
