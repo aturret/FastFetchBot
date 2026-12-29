@@ -21,6 +21,7 @@ from fastfetchbot_shared.services.scrapers.xiaohongshu.adaptar import (
 )
 from fastfetchbot_shared.models.metadata_item import MessageType, MediaFile
 from fastfetchbot_shared.exceptions import ScraperError, ScraperParseError, ExternalServiceError
+from fastfetchbot_shared.utils.parse import get_url_metadata
 
 
 # ---------------------------------------------------------------------------
@@ -1257,6 +1258,58 @@ class TestResolveNoteUrl:
         MockClient.assert_not_called()
         assert result == "https://www.xiaohongshu.com/explore/n1?xsec_token=t"
 
+    @pytest.mark.asyncio
+    async def test_rednote_short_link_is_followed(self):
+        adapter = XhsSinglePostAdapter(cookies="")
+        mock_resp = MagicMock()
+        mock_resp.url = "https://www.rednote.com/discovery/item/n1?xsec_token=tok"
+        with patch("fastfetchbot_shared.services.scrapers.xiaohongshu.adaptar.httpx.AsyncClient") as MockClient:
+            mock_client = AsyncMock()
+            mock_client.get = AsyncMock(return_value=mock_resp)
+            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+            mock_client.__aexit__ = AsyncMock(return_value=None)
+            MockClient.return_value = mock_client
+
+            result = await adapter._resolve_note_url("https://r.rednote.com/m/abc")
+        assert mock_client.get.call_args.args[0] == "https://r.rednote.com/m/abc"
+        assert result == "https://www.xiaohongshu.com/discovery/item/n1?xsec_token=tok"
+
+    @pytest.mark.asyncio
+    async def test_rednote_short_link_without_redirect_raises(self):
+        """An unknown r.rednote.com path answers 404 in place instead of redirecting."""
+        adapter = XhsSinglePostAdapter(cookies="")
+        mock_resp = MagicMock()
+        mock_resp.url = "https://r.rednote.com/abc"
+        with patch("fastfetchbot_shared.services.scrapers.xiaohongshu.adaptar.httpx.AsyncClient") as MockClient:
+            mock_client = AsyncMock()
+            mock_client.get = AsyncMock(return_value=mock_resp)
+            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+            mock_client.__aexit__ = AsyncMock(return_value=None)
+            MockClient.return_value = mock_client
+
+            with pytest.raises(ScraperError, match="did not redirect to xiaohongshu.com"):
+                await adapter._resolve_note_url("https://r.rednote.com/abc")
+
+
+class TestUrlMetadata:
+    """Links that get_url_metadata must route to the Xiaohongshu scraper."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://xhslink.com/m/abc",
+            "https://www.rednote.com/explore/n1?xsec_token=t",
+            "https://r.rednote.com/m/3xGk_a-9Zq",
+        ],
+    )
+    async def test_xiaohongshu_links(self, url):
+        meta = (await get_url_metadata(url)).to_dict()
+        assert meta["source"] == "xiaohongshu"
+        assert meta["content_type"] == "social_media"
+        assert meta["url"] == url
+
+
 class TestSignedPost:
     """Tests for _signed_post."""
 
@@ -1787,6 +1840,8 @@ class TestHelpers:
     def test_normalize_note_url(self):
         assert normalize_note_url("www.rednote.com/explore/n1?x=1") == "https://www.xiaohongshu.com/explore/n1?x=1"
         assert normalize_note_url("https://www.xiaohongshu.com/explore/n1") == "https://www.xiaohongshu.com/explore/n1"
+        # short links must keep their host, or the redirect can't be followed
+        assert normalize_note_url("r.rednote.com/m/abc") == "https://r.rednote.com/m/abc"
 
     @pytest.mark.parametrize(
         "url, message",

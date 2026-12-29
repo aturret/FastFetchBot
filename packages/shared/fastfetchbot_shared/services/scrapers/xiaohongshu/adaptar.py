@@ -42,7 +42,7 @@ MOBILE_HTML_HEADERS = {
     "accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 
-SHORT_LINK_HOSTS = ("xhslink.com", "xhslink.cn")
+SHORT_LINK_HOSTS = ("xhslink.com", "xhslink.cn", "r.rednote.com")
 VIDEO_CODECS = ("h264", "h265", "av1", "h266")
 GUEST_SESSION_TTL = 30 * 60
 
@@ -95,11 +95,15 @@ def check_redirect_target(url: str) -> None:
 
 
 def normalize_note_url(url: str) -> str:
-    """Add a scheme if missing and map rednote.com note links onto www.xiaohongshu.com."""
+    """Add a scheme if missing and map rednote.com note links onto www.xiaohongshu.com.
+
+    Short links (r.rednote.com) keep their host: only that host can redirect to the note.
+    """
     if not url.startswith(("http://", "https://")):
         url = f"https://{url}"
     parsed = urlparse(url)
-    if parsed.netloc.endswith("rednote.com"):
+    host = parsed.hostname or ""
+    if host.endswith("rednote.com") and host not in SHORT_LINK_HOSTS:
         return parsed._replace(scheme="https", netloc="www.xiaohongshu.com").geturl()
     return url
 
