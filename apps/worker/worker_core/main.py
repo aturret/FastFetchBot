@@ -14,6 +14,9 @@ app.conf.update(
     task_track_started=True,
     task_time_limit=660,  # hard limit slightly above download timeout
     task_soft_time_limit=600,
+    # Recycle each pool process after this many tasks, so memory that yt-dlp
+    # and ffmpeg runs leave behind in the long-lived process doesn't accumulate.
+    worker_max_tasks_per_child=50,
     result_expires=3600,
 )
 
