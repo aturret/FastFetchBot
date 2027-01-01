@@ -296,9 +296,14 @@ def _download_with_info(downloader: YoutubeDL, content_info: dict, url: str) -> 
 
     The downloader re-runs format selection with its own options, so the probe's
     choice doesn't leak through. Expired media URLs fall back to a fresh extract.
-    Playlists are re-extracted, since sanitizing drops their entries.
+    Playlists are re-extracted, since sanitizing drops their entries. So is a
+    probe with no formats: the probe runs with ignore_no_formats_error, which
+    hides the real cause (e.g. "Sign in to confirm your age"); reusing it would
+    only raise a generic "No video formats found!".
     """
     if content_info.get("_type", "video") != "video":
+        return downloader.extract_info(url, download=True)
+    if not content_info.get("formats") and not content_info.get("url"):
         return downloader.extract_info(url, download=True)
     info = downloader.sanitize_info(dict(content_info), remove_private_keys=True)
     try:

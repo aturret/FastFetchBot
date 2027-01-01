@@ -563,7 +563,7 @@ def _fake_ydl(info=None):
     ydl.__enter__ = MagicMock(return_value=ydl)
     ydl.__exit__ = MagicMock(return_value=False)
     info = info if info is not None else {
-        "id": "x", "title": "t", "formats": [],
+        "id": "x", "title": "t", "formats": [{"format_id": "18", "url": "https://x/18.mp4"}],
         "requested_downloads": [{"filepath": "/dl/x.mp4"}],
     }
     ydl.extract_info.return_value = info
@@ -620,6 +620,22 @@ class TestWorkerSingleExtraction:
         ydl.process_ie_result.side_effect = DownloadError("HTTP Error 403: Forbidden")
         with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
             vdmod.download_video("https://youtube.com/watch?v=x", extractor="youtube")
+        assert ydl.extract_info.call_args_list[-1].kwargs == {"download": True}
+
+    @pytest.mark.parametrize("mode", [{}, {"audio_only": True}])
+    def test_probe_without_formats_is_reextracted(self, mode):
+        """ignore_no_formats_error hides the real cause; a fresh extract surfaces it."""
+        from yt_dlp.utils import DownloadError
+        from fastfetchbot_shared.exceptions import FileExportError
+        from fastfetchbot_file_export import video_download as vdmod
+
+        ydl = _fake_ydl({"id": "x", "title": "t", "formats": []})
+        probe_result = ydl.extract_info.return_value
+        ydl.extract_info.side_effect = [probe_result, DownloadError("ERROR: Sign in to confirm your age")]
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
+            with pytest.raises(FileExportError, match="需要登录"):
+                vdmod.download_video("https://youtube.com/watch?v=x", extractor="youtube", **mode)
+        ydl.process_ie_result.assert_not_called()
         assert ydl.extract_info.call_args_list[-1].kwargs == {"download": True}
 
     def test_playlist_probe_is_reextracted(self):
@@ -703,7 +719,8 @@ class TestYoutubeLiveStreams:
     def test_finished_stream_vod_downloads(self):
         from fastfetchbot_file_export import video_download as vdmod
 
-        info = {"id": "x", "title": "t", "live_status": "was_live", "formats": [],
+        info = {"id": "x", "title": "t", "live_status": "was_live",
+                "formats": [{"format_id": "18", "url": "https://x/18.mp4"}],
                 "requested_downloads": [{"filepath": "/dl/x.mp4"}]}
         ydl = _fake_ydl(info)
         with patch.object(vdmod, "init_yt_downloader", return_value=ydl):

@@ -61,7 +61,7 @@ VIDEO_WEBSITE_PATTERNS = {
         # Matched against host + path; the video ID itself is checked by
         # fastfetchbot_shared.utils.youtube when the URL is canonicalized.
         r"^((www|m|music)\.)?youtube\.com\/watch\/?$",
-        r"^((www|m)\.)?youtube\.com\/(shorts|live|embed)\/[A-Za-z0-9_-]+",
+        r"^((www|m|music)\.)?youtube\.com\/(shorts|live|embed)\/[A-Za-z0-9_-]+",
         r"^(www\.)?youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]+",
         r"^youtu\.be\/[A-Za-z0-9_-]+",
     ],

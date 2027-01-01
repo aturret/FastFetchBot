@@ -17,6 +17,7 @@ VID = "dQw4w9WgXcQ"
     f"https://youtu.be/{VID}?si=abc&t=30",
     f"https://www.youtube.com/shorts/{VID}",
     f"https://youtube.com/shorts/{VID}?si=x",
+    f"https://music.youtube.com/shorts/{VID}",
     f"https://www.youtube.com/live/{VID}",
     f"https://www.youtube.com/embed/{VID}",
     f"https://www.youtube-nocookie.com/embed/{VID}",
