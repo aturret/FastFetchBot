@@ -638,6 +638,31 @@ class TestWorkerSingleExtraction:
         ydl.process_ie_result.assert_not_called()
         assert ydl.extract_info.call_args_list[-1].kwargs == {"download": True}
 
+    def test_info_only_probe_without_metadata_surfaces_the_real_cause(self):
+        """A blocked probe has neither formats nor duration; don't return it as a success."""
+        from yt_dlp.utils import DownloadError
+        from fastfetchbot_shared.exceptions import FileExportError
+        from fastfetchbot_file_export import video_download as vdmod
+
+        ydl = _fake_ydl({"id": "x", "title": "youtube video #x", "formats": []})
+        ydl.extract_info.side_effect = [
+            ydl.extract_info.return_value,
+            DownloadError("ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot."),
+        ]
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
+            with pytest.raises(FileExportError, match="YouTube 风控拦截"):
+                vdmod.download_video("https://youtube.com/watch?v=x", download=False, extractor="youtube")
+
+    def test_info_only_probe_with_metadata_is_kept(self):
+        """Info-only requests still work for videos we can describe but not download."""
+        from fastfetchbot_file_export import video_download as vdmod
+
+        ydl = _fake_ydl({"id": "x", "title": "t", "duration": 142, "formats": []})
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
+            out = vdmod.download_video("https://youtube.com/watch?v=x", download=False, extractor="youtube")
+        ydl.extract_info.assert_called_once()
+        assert out["content_info"]["title"] == "t"
+
     def test_playlist_probe_is_reextracted(self):
         from fastfetchbot_file_export import video_download as vdmod
 
@@ -757,6 +782,72 @@ class TestExplainYtdlpError:
         from fastfetchbot_file_export.video_download import explain_ytdlp_error
 
         assert reason in explain_ytdlp_error(RuntimeError(message))
+
+    # yt-dlp appends this hint to every YouTube "Sign in ..." reason, bot checks included.
+    _LOGIN_HINT = (
+        " Use --cookies-from-browser or --cookies for the authentication. See  "
+        "https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  "
+        "for how to manually pass cookies."
+    )
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "ERROR: [youtube] x: Sign in to confirm you\u2019re not a bot." + _LOGIN_HINT,
+            "ERROR: [youtube] x: Sign in to confirm you're not a bot." + _LOGIN_HINT,
+            "ERROR: [youtube] x: Video unavailable. YouTube is requiring a captcha challenge before playback",
+        ],
+    )
+    def test_youtube_bot_check_is_not_reported_as_login_required(self, message):
+        from fastfetchbot_file_export.video_download import explain_ytdlp_error
+
+        reason = explain_ytdlp_error(RuntimeError(message))
+        assert "YouTube 风控拦截" in reason
+        assert "需要登录" not in reason
+
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "ERROR: [youtube] x: Video unavailable. This content isn't available, try again later. "
+            "The current session has been rate-limited by YouTube for up to an hour.",
+            "ERROR: [youtube] x: Unable to download API page: HTTP Error 429: Too Many Requests",
+        ],
+    )
+    def test_rate_limit_is_not_reported_as_deleted(self, message):
+        from fastfetchbot_file_export.video_download import explain_ytdlp_error
+
+        reason = explain_ytdlp_error(RuntimeError(message))
+        assert "限流" in reason
+        assert "已删除" not in reason
+
+    @pytest.mark.parametrize(
+        "message, reason",
+        [
+            ("ERROR: [youtube] x: Sign in to confirm your age." + _LOGIN_HINT, "年龄限制，需要登录"),
+            ("ERROR: [youtube] x: Private video", "私享视频"),
+            (
+                "ERROR: [youtube] x: Private video. Sign in if you've been granted access to this video."
+                + _LOGIN_HINT,
+                "私享视频",
+            ),
+            (
+                "ERROR: [youtube] x: Join this channel to get access to members-only content "
+                "like this video, and other exclusive perks.",
+                "频道会员专属",
+            ),
+            (
+                "ERROR: [youtube] x: This video is available to this channel's members on level: Gold "
+                "(or any higher level).",
+                "频道会员专属",
+            ),
+        ],
+    )
+    def test_youtube_account_requirements_are_specific(self, message, reason):
+        from fastfetchbot_file_export.video_download import explain_ytdlp_error
+
+        result = explain_ytdlp_error(RuntimeError(message))
+        assert reason in result
+        assert "风控" not in result
 
     def test_unknown_keeps_first_line(self):
         from fastfetchbot_file_export.video_download import explain_ytdlp_error
