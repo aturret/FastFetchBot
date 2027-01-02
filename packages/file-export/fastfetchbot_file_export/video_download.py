@@ -36,9 +36,19 @@ def check_live_status(content_info: dict) -> None:
     if reason:
         raise LiveStreamNotSupported(reason)
 
-# (substrings to look for, case-insensitive) -> user-facing reason
+# (substrings to look for, case-insensitive) -> user-facing reason; first match wins
 _YTDLP_ERROR_REASONS = (
     (("http error 412", "precondition failed"), "B 站风控拦截，请稍后再试或配置 Cookie"),
+    # These must precede the generic "sign in" / "video unavailable" entries below:
+    # YouTube words bot checks and rate limits that way, but the video itself is fine.
+    (
+        ("not a bot", "captcha challenge"),
+        "YouTube 风控拦截（视频本身不一定要登录），请稍后再试、更换 IP 或配置 Cookie",
+    ),
+    (("rate-limited", "http error 429", "too many requests"), "请求过于频繁被限流，请稍后再试"),
+    (("confirm your age", "age-restricted"), "视频有年龄限制，需要登录"),
+    (("private video",), "私享视频，需要有观看权限的账号"),
+    (("members-only", "channel's members"), "频道会员专属视频，需要已加入会员的账号"),
     # yt-dlp's Bilibili extractor can't tell these apart (empty playinfo).
     (("deleted or geo-restricted",), "视频不存在、已删除或有地区限制"),
     (("requested format is not available",), "没有可用的视频格式"),
@@ -226,6 +236,10 @@ def download_video(
             with init_yt_downloader(extract_only=True, **common) as extractor_dl:
                 content_info = extractor_dl.extract_info(url, download=False)
             check_live_status(content_info)
+            if not download and _probe_was_blocked(content_info):
+                # Extract again without ignore_no_formats_error to raise the real cause.
+                with init_yt_downloader(**common) as strict_dl:
+                    content_info = strict_dl.extract_info(url, download=False)
 
         if download:
             if audio_only:
@@ -289,6 +303,19 @@ def download_video(
         "orientation": get_video_orientation(guest["content_info"], extractor),
         "file_path": file_path if local_mode else base_url + "/fileDownload" + file_path,
     }
+
+
+def _probe_was_blocked(content_info: dict) -> bool:
+    """True if a single-video probe got no metadata, e.g. a bot check or a private video.
+
+    The probe runs with ignore_no_formats_error, so yt-dlp only warns about the
+    cause and returns a stub with a placeholder title.
+    """
+    return (
+        content_info.get("_type", "video") == "video"
+        and not content_info.get("formats")
+        and content_info.get("duration") is None
+    )
 
 
 def _download_with_info(downloader: YoutubeDL, content_info: dict, url: str) -> dict:
