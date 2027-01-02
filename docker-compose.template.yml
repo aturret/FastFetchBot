@@ -137,6 +137,8 @@ services:
     #   dockerfile: apps/worker/Dockerfile
     container_name: fastfetchbot-worker
     restart: always
+    # tini as PID 1: reaps orphaned ffmpeg/yt-dlp children and forwards signals to Celery.
+    init: true
     env_file:
       - .env
     environment:

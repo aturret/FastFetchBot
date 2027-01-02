@@ -5,6 +5,36 @@ from fastfetchbot_shared.exceptions import FileExportError
 from fastfetchbot_file_export.bilibili_guest import GuestDownloadError, guest_download
 
 BILIBILI_FORMAT_SORT = ("vcodec:h264",)
+# YouTube: h264 + stereo AAC so every Telegram client plays the merged mp4,
+# capped by resolution (yt-dlp's `res` is the shorter side, so Shorts work too).
+# Without this, `bv+ba` picks the top AV1/VP9 stream (often 4K, hundreds of MB).
+YOUTUBE_FORMAT = "bv*+ba/b"
+YOUTUBE_SD_RES = 720
+YOUTUBE_HD_RES = 1080
+
+
+def youtube_format_sort(hd: bool) -> list[str]:
+    res = YOUTUBE_HD_RES if hd else YOUTUBE_SD_RES
+    return ["vcodec:h264", f"res:{res}", "aext:m4a", "channels:2"]
+
+
+# live_status values yt-dlp reports that we refuse; "was_live" (a finished
+# stream's VOD) downloads like a normal video.
+_LIVE_STATUS_REASONS = {
+    "is_live": "暂不支持直播，直播结束后再发送链接即可下载回放",
+    "is_upcoming": "直播尚未开始，暂不支持",
+    "post_live": "直播刚结束，回放还在处理中，请稍后再试",
+}
+
+
+class LiveStreamNotSupported(FileExportError):
+    """The URL points to a live, upcoming or still-processing stream."""
+
+
+def check_live_status(content_info: dict) -> None:
+    reason = _LIVE_STATUS_REASONS.get((content_info or {}).get("live_status"))
+    if reason:
+        raise LiveStreamNotSupported(reason)
 
 # (substrings to look for, case-insensitive) -> user-facing reason
 _YTDLP_ERROR_REASONS = (
@@ -63,14 +93,8 @@ def get_format_for_orientation(
 ) -> str:
     """Return appropriate yt-dlp format string based on video orientation."""
     if extractor == "youtube":
-        if orientation == "vertical":
-            return "bv[ext=mp4]+ba/b"
-        else:
-            return (
-                "bv[ext=mp4]+(258/256/140)/best"
-                if hd
-                else "bv+ba/b"
-            )
+        # Quality and codec are chosen by youtube_format_sort, for both orientations.
+        return YOUTUBE_FORMAT
     elif extractor == "bilibili":
         if hd and bilibili_cookie:
             return "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best"
@@ -126,6 +150,8 @@ def init_yt_downloader(
             "outtmpl": {"default": "%(title).10s-%(id)s.%(ext)s"},
             "format": video_format,
         }
+        if extractor == "youtube":
+            ydl_opts["format_sort"] = youtube_format_sort(hd)
         if extractor == "bilibili":
             ydl_opts["referer"] = "https://www.bilibili.com/"
             # Bilibili serves AVC, HEVC and AV1 all as mp4; prefer AVC so every
@@ -191,13 +217,15 @@ def download_video(
     file_path_output = None
 
     try:
-        # Only YouTube video downloads need the info up front (orientation picks
-        # the format). Everything else is extracted exactly once.
-        needs_probe = not download or (extractor == "youtube" and not audio_only)
+        # YouTube is always probed first so live streams are refused before any
+        # download starts; the probe is then reused for the download. Everything
+        # else is extracted exactly once.
+        needs_probe = not download or extractor == "youtube"
         content_info = None
         if needs_probe:
             with init_yt_downloader(extract_only=True, **common) as extractor_dl:
                 content_info = extractor_dl.extract_info(url, download=False)
+            check_live_status(content_info)
 
         if download:
             if audio_only:
@@ -207,7 +235,7 @@ def download_video(
                 video_format = get_format_for_orientation(
                     extractor, orientation, hd, bilibili_cookie
                 )
-                downloader = init_yt_downloader(video_format=video_format, **common)
+                downloader = init_yt_downloader(video_format=video_format, hd=hd, **common)
 
             with downloader:
                 if content_info is not None:
@@ -230,6 +258,8 @@ def download_video(
             "orientation": orientation,
             "file_path": file_path_output,
         }
+    except LiveStreamNotSupported:
+        raise
     except Exception as e:
         logger.exception(f"download_video failed: url={url}")
         reason = explain_ytdlp_error(e)
@@ -266,9 +296,14 @@ def _download_with_info(downloader: YoutubeDL, content_info: dict, url: str) -> 
 
     The downloader re-runs format selection with its own options, so the probe's
     choice doesn't leak through. Expired media URLs fall back to a fresh extract.
-    Playlists are re-extracted, since sanitizing drops their entries.
+    Playlists are re-extracted, since sanitizing drops their entries. So is a
+    probe with no formats: the probe runs with ignore_no_formats_error, which
+    hides the real cause (e.g. "Sign in to confirm your age"); reusing it would
+    only raise a generic "No video formats found!".
     """
     if content_info.get("_type", "video") != "video":
+        return downloader.extract_info(url, download=True)
+    if not content_info.get("formats") and not content_info.get("url"):
         return downloader.extract_info(url, download=True)
     info = downloader.sanitize_info(dict(content_info), remove_private_keys=True)
     try:

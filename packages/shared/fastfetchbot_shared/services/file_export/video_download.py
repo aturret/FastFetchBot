@@ -8,9 +8,6 @@ and timeout are injected — no app-specific config imports.
 import asyncio
 import datetime
 import re
-from urllib.parse import urlparse
-
-import httpx
 
 from fastfetchbot_shared.models.metadata_item import MetadataItem, MessageType, MediaFile
 from fastfetchbot_shared.utils.parse import (
@@ -18,6 +15,7 @@ from fastfetchbot_shared.utils.parse import (
     unix_timestamp_to_utc,
     wrap_text_into_html,
 )
+from fastfetchbot_shared.utils import youtube
 from fastfetchbot_shared.utils.logger import logger
 from fastfetchbot_shared.services.scrapers.config import JINJA2_ENV
 from fastfetchbot_shared.services.scrapers.bilibili import (
@@ -122,48 +120,12 @@ class VideoDownloader(MetadataItem):
             return None
 
     async def _parse_url(self, url: str) -> str:
-        async def _get_redirected_url(original_url: str) -> str:
-            async with httpx.AsyncClient(follow_redirects=False) as client:
-                resp = await client.get(original_url)
-                if resp.status_code == 200:
-                    original_url = str(resp.url)
-                elif resp.status_code in (301, 302, 303, 307, 308):
-                    original_url = resp.headers["Location"]
-                return original_url
-
-        def _remove_youtube_link_tracing(original_url: str) -> str:
-            original_url_parser = urlparse(original_url)
-            original_url_hostname = str(original_url_parser.hostname)
-            if "youtu.be" in original_url_hostname:
-                original_url = original_url.split("?")[0]
-            if "youtube.com" in original_url_hostname:
-                original_url = (
-                    original_url_parser.scheme
-                    + "://"
-                    + original_url_parser.netloc
-                    + original_url_parser.path
-                )
-                if original_url_parser.query:
-                    v_part_query = [
-                        item
-                        for item in original_url_parser.query.split("&")
-                        if "v=" in item
-                    ]
-                    if v_part_query:
-                        original_url += "?" + v_part_query[0]
-            return original_url
-
         logger.info(f"Parsing original video url: {url} for {self.extractor}")
-
-        url_parser = urlparse(url)
-        url_hostname = str(url_parser.hostname)
 
         if self.extractor == "bilibili":
             url = await resolve_bilibili_url(url)
         elif self.extractor == "youtube":
-            if "youtu.be" in url_hostname:
-                url = await _get_redirected_url(url)
-            url = _remove_youtube_link_tracing(url)
+            url = youtube.canonical_video_url(url)
 
         logger.info(f"Parsed video url: {url} for {self.extractor}")
         return url

@@ -44,8 +44,9 @@ def test_get_video_orientation_no_video_formats():
 
 
 def test_get_format_youtube_horizontal_hd():
+    # HD vs SD is decided by youtube_format_sort (res cap), not the format string.
     fmt = get_format_for_orientation("youtube", "horizontal", hd=True)
-    assert "258" in fmt or "256" in fmt
+    assert fmt == "bv*+ba/b"
 
 
 def test_get_format_youtube_vertical():

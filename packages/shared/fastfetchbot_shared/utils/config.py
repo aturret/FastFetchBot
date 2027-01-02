@@ -58,9 +58,12 @@ SOCIAL_MEDIA_WEBSITE_PATTERNS = {
 }
 VIDEO_WEBSITE_PATTERNS = {
     "youtube": [
-        r"((m|www)\.)youtube\.com\/watch",
-        r"youtu\.be\/[A-Za-z0-9_-]+",
-        r"youtube\.com\/shorts\/[A-Za-z0-9_-]+",
+        # Matched against host + path; the video ID itself is checked by
+        # fastfetchbot_shared.utils.youtube when the URL is canonicalized.
+        r"^((www|m|music)\.)?youtube\.com\/watch\/?$",
+        r"^((www|m|music)\.)?youtube\.com\/(shorts|live|embed)\/[A-Za-z0-9_-]+",
+        r"^(www\.)?youtube-nocookie\.com\/embed\/[A-Za-z0-9_-]+",
+        r"^youtu\.be\/[A-Za-z0-9_-]+",
     ],
     "bilibili": [
         r"((www\.)?bilibili\.com\/video\/[A-Za-z0-9]+)",

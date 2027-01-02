@@ -205,26 +205,29 @@ class TestParseUrlYoutube:
             celery_app=app,
         )
         result = await vd._parse_url("https://www.youtube.com/shorts/xyz")
-        assert "youtube.com/shorts/xyz" in result
+        assert result == "https://www.youtube.com/watch?v=xyz"
 
     @pytest.mark.asyncio
-    @patch("fastfetchbot_shared.services.file_export.video_download.httpx.AsyncClient")
-    async def test_youtube_short_url_follows_redirect(self, mock_client_cls, mock_celery):
+    @pytest.mark.parametrize("url", [
+        "https://youtu.be/abc_-1?si=x&t=30",
+        "https://youtube.com/watch?v=abc_-1&list=PL1&index=2",
+        "https://m.youtube.com/watch?v=abc_-1",
+        "https://music.youtube.com/watch?v=abc_-1&feature=share",
+        "https://www.youtube.com/live/abc_-1?si=x",
+        "https://www.youtube.com/embed/abc_-1",
+        "https://www.youtube-nocookie.com/embed/abc_-1",
+    ])
+    async def test_youtube_links_are_canonicalized_without_network(self, mock_celery, url):
         app, _ = mock_celery
-        mock_response = MagicMock()
-        mock_response.status_code = 200
-        mock_response.url = "https://www.youtube.com/watch?v=resolved"
-        mock_client = AsyncMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=False)
-        mock_client_cls.return_value = mock_client
+        vd = VideoDownloader(url=url, category="youtube", celery_app=app)
+        assert await vd._parse_url(url) == "https://www.youtube.com/watch?v=abc_-1"
 
-        vd = VideoDownloader(
-            url="https://youtu.be/abc", category="youtube", celery_app=app
-        )
-        result = await vd._parse_url("https://youtu.be/abc")
-        assert "youtube.com/watch?v=resolved" in str(result)
+    @pytest.mark.asyncio
+    async def test_youtube_link_without_id_is_unchanged(self, mock_celery):
+        app, _ = mock_celery
+        url = "https://www.youtube.com/watch?list=PL1"
+        vd = VideoDownloader(url=url, category="youtube", celery_app=app)
+        assert await vd._parse_url(url) == url
 
 
 # ---------------------------------------------------------------------------
@@ -560,7 +563,7 @@ def _fake_ydl(info=None):
     ydl.__enter__ = MagicMock(return_value=ydl)
     ydl.__exit__ = MagicMock(return_value=False)
     info = info if info is not None else {
-        "id": "x", "title": "t", "formats": [],
+        "id": "x", "title": "t", "formats": [{"format_id": "18", "url": "https://x/18.mp4"}],
         "requested_downloads": [{"filepath": "/dl/x.mp4"}],
     }
     ydl.extract_info.return_value = info
@@ -619,6 +622,22 @@ class TestWorkerSingleExtraction:
             vdmod.download_video("https://youtube.com/watch?v=x", extractor="youtube")
         assert ydl.extract_info.call_args_list[-1].kwargs == {"download": True}
 
+    @pytest.mark.parametrize("mode", [{}, {"audio_only": True}])
+    def test_probe_without_formats_is_reextracted(self, mode):
+        """ignore_no_formats_error hides the real cause; a fresh extract surfaces it."""
+        from yt_dlp.utils import DownloadError
+        from fastfetchbot_shared.exceptions import FileExportError
+        from fastfetchbot_file_export import video_download as vdmod
+
+        ydl = _fake_ydl({"id": "x", "title": "t", "formats": []})
+        probe_result = ydl.extract_info.return_value
+        ydl.extract_info.side_effect = [probe_result, DownloadError("ERROR: Sign in to confirm your age")]
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
+            with pytest.raises(FileExportError, match="需要登录"):
+                vdmod.download_video("https://youtube.com/watch?v=x", extractor="youtube", **mode)
+        ydl.process_ie_result.assert_not_called()
+        assert ydl.extract_info.call_args_list[-1].kwargs == {"download": True}
+
     def test_playlist_probe_is_reextracted(self):
         from fastfetchbot_file_export import video_download as vdmod
 
@@ -647,11 +666,73 @@ class TestBilibiliFormatSort:
 
         assert init_yt_downloader(extractor="bilibili", **mode).params["noplaylist"] is True
 
-    def test_youtube_has_no_format_sort(self):
+
+
+class TestYoutubeFormat:
+    @pytest.mark.parametrize("hd, res", [(False, 720), (True, 1080)])
+    def test_video_prefers_h264_stereo_aac_capped_by_res(self, hd, res):
         from fastfetchbot_file_export.video_download import init_yt_downloader
 
-        ydl = init_yt_downloader(extractor="youtube")
-        assert "format_sort" not in ydl.params
+        ydl = init_yt_downloader(extractor="youtube", hd=hd)
+        assert ydl.params["format"] == "bv*+ba/b"
+        assert ydl.params["format_sort"] == ["vcodec:h264", f"res:{res}", "aext:m4a", "channels:2"]
+
+    @pytest.mark.parametrize("orientation", ["vertical", "horizontal"])
+    @pytest.mark.parametrize("hd", [False, True])
+    def test_same_format_for_both_orientations(self, orientation, hd):
+        from fastfetchbot_file_export.video_download import get_format_for_orientation
+
+        assert get_format_for_orientation("youtube", orientation, hd) == "bv*+ba/b"
+
+    def test_audio_only_and_probe_have_no_format_sort(self):
+        from fastfetchbot_file_export.video_download import init_yt_downloader
+
+        assert "format_sort" not in init_yt_downloader(extractor="youtube", audio_only=True).params
+        assert "format_sort" not in init_yt_downloader(extractor="youtube", extract_only=True).params
+
+    def test_hd_flag_reaches_the_downloader(self):
+        from fastfetchbot_file_export import video_download as vdmod
+
+        ydl = _fake_ydl()
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl) as init:
+            vdmod.download_video("https://www.youtube.com/watch?v=x", extractor="youtube", hd=True)
+        assert init.call_args_list[-1].kwargs["hd"] is True
+
+
+class TestYoutubeLiveStreams:
+    @pytest.mark.parametrize("status, reason", [
+        ("is_live", "暂不支持直播"),
+        ("is_upcoming", "直播尚未开始"),
+        ("post_live", "回放还在处理中"),
+    ])
+    @pytest.mark.parametrize("mode", [{}, {"audio_only": True}, {"download": False}])
+    def test_live_streams_are_refused_before_download(self, status, reason, mode):
+        from fastfetchbot_file_export import video_download as vdmod
+
+        ydl = _fake_ydl({"id": "x", "title": "t", "live_status": status, "formats": []})
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
+            with pytest.raises(vdmod.LiveStreamNotSupported, match=reason):
+                vdmod.download_video("https://www.youtube.com/watch?v=x", extractor="youtube", **mode)
+        ydl.process_ie_result.assert_not_called()
+        assert all(c.kwargs.get("download") is False for c in ydl.extract_info.call_args_list)
+
+    def test_finished_stream_vod_downloads(self):
+        from fastfetchbot_file_export import video_download as vdmod
+
+        info = {"id": "x", "title": "t", "live_status": "was_live",
+                "formats": [{"format_id": "18", "url": "https://x/18.mp4"}],
+                "requested_downloads": [{"filepath": "/dl/x.mp4"}]}
+        ydl = _fake_ydl(info)
+        with patch.object(vdmod, "init_yt_downloader", return_value=ydl):
+            out = vdmod.download_video("https://www.youtube.com/watch?v=x", extractor="youtube")
+        assert out["file_path"] == "/dl/x.mp4"
+        ydl.process_ie_result.assert_called_once()
+
+    def test_live_error_is_a_file_export_error(self):
+        from fastfetchbot_shared.exceptions import FileExportError
+        from fastfetchbot_file_export.video_download import LiveStreamNotSupported
+
+        assert issubclass(LiveStreamNotSupported, FileExportError)
 
 
 class TestExplainYtdlpError:
